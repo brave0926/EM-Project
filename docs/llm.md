@@ -9,9 +9,10 @@ matters for safety:
 | `extract` | the user's message | JSON `{"time": "HH:MM" \| null, "place": <known place id> \| null}` | the rules found no place (no request coordinates, no place name in the text) or no time (not for RED) |
 | `rewrite` | the template advice | a clearer, calmer text in the same language | it passes validation (below) |
 | `chat` | the user's message | JSON `{"medical": bool, "reply": str}` | the message is not small talk and has no emergency, health, distress or body word (`chat_service.needs_triage`) |
+| `assist` (N5b) | the user's message | JSON `{"category", "severity": "RED"\|"AMBER"\|"GREEN", "danger_signs": bool, "language"}` | always on a triage, unless the rules said RED with a known category (nothing left to change) |
 
-Severity, category and the 119 prompt always come from `services/classifier_service.py`. The
-LLM never sees or sets them. The `triage` event never waits for the LLM, except in one case: a
+Severity, category and the 119 prompt come from the rules in `services/classifier_service.py`.
+The `assist` job may only refine them, by the merge policy below; it never lowers anything. The `triage` event never waits for the LLM, except in one case: a
 message with no health word at all (e.g. "what's the weather") waits for the `chat` job (at most
 `LLM_TIMEOUT_S` = 1 s, so RT-101 still holds). `medical: true`, a timeout, an error or an invalid
 answer all lead to a normal triage (the last three add `LLM_FALLBACK`). With the LLM off such a
@@ -51,6 +52,26 @@ retries, and the same validation in `services/llm_service.py`. The key goes only
 `EM_LLM` set to anything other than `anthropic` or `gemini`, or a missing key for that provider, means `NoLlm`. The services
 then never call it, add no `LLM_FALLBACK` notice and report `"outcome": "off"`.
 
+## Triage assist and merge policy (N5b)
+
+`triage_assist` runs in the `extract` node, at the same time as `extract` (one budget, so no added
+latency), after the rules' `triage` event has been streamed (RT-101 unchanged). The answer is parsed
+strictly (`models/llm.LlmAssist`, `strict=True`, no extra keys): a known `Category` value, `severity`
+exactly `RED`/`AMBER`/`GREEN`, a JSON boolean `danger_signs`, a known language (checked, not used).
+Anything else is invalid and ignored. `classifier_service.merge_assist` then applies:
+
+- final severity = the more severe of rules and model, but the model alone raises only up to AMBER;
+  RED needs the rules, or the model saying RED **and** `danger_signs: true`;
+- the model never lowers a severity (a GREEN hint on an AMBER rule stays AMBER);
+- if the rules found `other` and the model names a known category, the model's category is used;
+  any other rules category stays;
+- `call_119` follows the final severity (RED -> 119); who is hurt (`patient`) stays from the rules.
+
+If the merge changes anything, the stream sends a second `triage` event with `refined: true` and the
+workers (ER, pharmacy, first aid) run on the refined triage: a raise to RED takes the RED route (no
+pharmacy, minimal first-aid card, 119 prompt). On a timeout, error or invalid answer the rules stand
+and `LLM_FALLBACK` is added. Tests: `tests/test_triage_assist.py`.
+
 ## Budget (`core/config.py`)
 
 - `LLM_TIMEOUT_S = 1.0`: each job is cut off at this limit. The SDK runs with `max_retries=0`.
@@ -82,13 +103,14 @@ On a timeout, error or invalid output the request continues on rules and templat
 
 ## Observability
 
-- Stream: `context` event (only when the LLM filled a place or time); `done.llm` =
-  `{"extract_ms", "rewrite_ms", "outcome"}`. Outcome is the worst of the jobs that ran:
+- Stream: `context` event (only when the LLM filled a place or time), a refined `triage` event
+  (only when the assist changed it); `done.llm` = `{"extract_ms", "rewrite_ms", "select_ms",
+  "chat_ms", "assist_ms", "outcome"}`. Outcome is the worst of the jobs that ran:
   `error > timeout > invalid > ok`, or `off` when no call was made.
-- `GET /metrics`: `llm.extract_ms` and `llm.rewrite_ms` (p50/p95/max, ok_rate against
+- `GET /metrics`: `llm.extract_ms`, `llm.rewrite_ms`, `llm.select_ms` and `llm.assist_ms` (p50/p95/max, ok_rate against
   `LLM_TIMEOUT_S`) and `llm.outcomes` counters, plus `llm_*` per record in `?recent=N`.
 - `/demo/chaos` target `llm` (modes `error`, `hang`, `delay`; needs `EM_DEMO_CHAOS=1`)
-  makes both jobs fail so the fallback can be shown. `all` still means er + pharmacy only.
+  makes every LLM job fail (both providers) so the fallback can be shown. `all` still means er + pharmacy only.
 
 ## Privacy
 

@@ -4,9 +4,10 @@
                          +- else: triage -> extract -+- red:   er_worker || first_aid_worker ---------------------+-> advise -> END
                                                      +- other: er_worker || pharmacy_worker || first_aid_worker ---+
 
-triage classifies the query with rules (no network, fast first answer). extract asks the LLM
-(EM_LLM=anthropic only) for a time or known place the rules missed; rules always win and severity
-never comes from the LLM. advise builds the template and lets the LLM rewrite it, keeping the
+triage classifies the query with rules (no network, fast first answer, streamed first). extract
+asks the LLM (EM_LLM=anthropic or gemini only) for a time or known place the rules missed, and at the
+same time for a triage hint that may only raise the rules' severity (AMBER at most without danger
+signs) or fill an OTHER category (classifier_service.merge_assist). advise builds the template and lets the LLM rewrite it, keeping the
 template if the rewrite fails validation (LLM_FALLBACK). The workers run in
 parallel and reach data only through services -> MCP client. A failed lookup is answered from
 the last saved data (FALLBACK_CACHE) or, with nothing saved, adds UNAVAILABLE + NO_DATA instead
@@ -33,7 +34,7 @@ from backend.app.models.domain import (
     TriageOutcome,
     TriageResult,
 )
-from backend.app.models.enums import ChatKind, Language, Notice, Severity
+from backend.app.models.enums import Category, ChatKind, Language, Notice, Severity
 from backend.app.models.first_aid import FirstAidCard
 from backend.app.services import (
     advice_service,
@@ -121,21 +122,39 @@ async def triage_node(state: TriageState) -> TriageState:
 
 
 async def extract_node(state: TriageState) -> TriageState:
-    """Fill a missing place or time from the LLM (known places only, never coordinates)."""
+    """LLM refinement after the rules answer was streamed (RT-101), both jobs at once in one budget:
+    extract fills a missing place or time (known places only, never coordinates); triage_assist may
+    raise the severity or fill an OTHER category (classifier_service.merge_assist; never lowers, RED
+    only with danger signs). The workers start after this node, so they use the refined triage.
+    Any failure: the rules stand, notice LLM_FALLBACK."""
     if not llm_service.enabled():
         return {}
+    rules = state["triage"]
     need_place = state["location_source"] == "default"
-    need_time = state.get("at_time") is None and state["triage"].severity is not Severity.RED
-    if not (need_place or need_time):
+    need_time = state.get("at_time") is None and rules.severity is not Severity.RED
+    need_assist = rules.severity is not Severity.RED or rules.category is Category.OTHER  # else nothing to change
+    if not (need_place or need_time or need_assist):
         return {}
-    ctx, job = await llm_service.extract_context(state["query"], state["language"])
-    update: TriageState = {"notices": [Notice.LLM_FALLBACK] if job.outcome in llm_service.FAILED else []}
+
+    async def skipped() -> tuple[None, None]:
+        return None, None
+
+    (ctx, extract_job), (hint, assist_job) = await asyncio.gather(
+        llm_service.extract_context(state["query"], state["language"]) if need_place or need_time else skipped(),
+        llm_service.triage_assist(state["query"], state["language"]) if need_assist else skipped(),
+    )
+    failed = any(job is not None and job.outcome in llm_service.FAILED for job in (extract_job, assist_job))
+    update: TriageState = {"notices": [Notice.LLM_FALLBACK] if failed else []}
     if need_place and ctx is not None and ctx.place is not None:
         update["location"], update["location_source"] = location_service.known_place(ctx.place), "llm"
     elif need_place:
         update["notices"].append(Notice.LOCATION_DEFAULT)
     if need_time and ctx is not None and ctx.time is not None:
         update["at_time"] = update["requested_time"] = ctx.time
+    if hint is not None:
+        refined = classifier_service.merge_assist(rules, hint)
+        if refined != rules:
+            update["triage"] = refined
     return update
 
 

@@ -48,8 +48,9 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": (
             "text/event-stream. Each message is `event: <name>` + `data: <json>`. Small talk only (hi, "
             "thanks, who are you): `chat` with the assistant reply, then `done`. Otherwise: `triage` first "
-            "(rules only, RT-101 <= 1.5 s, with the 119 prompt for RED), `context` only if the LLM "
-            "(EM_LLM=anthropic) filled a missing place or time, then `er`, `pharmacy` and `first_aid` "
+            "(rules only, RT-101 <= 1.5 s, with the 119 prompt for RED), a second `triage` with refined=true "
+            "only if the LLM's triage assist raised the severity or set the category, `context` only if the LLM "
+            "(EM_LLM=anthropic or gemini) filled a missing place or time, then `er`, `pharmacy` and `first_aid` "
             "(the curated first-aid card) as each worker finishes (any order; no pharmacy for RED, a minimal card), `notice` whenever a notice is known, "
             "`advice`, and `done` (timings, rt101_ok, rt105_ok, llm) after which the stream closes. "
             "Capped at RT-105 (6 s): then `done` has rt105_ok=false. The `data` payloads follow the "

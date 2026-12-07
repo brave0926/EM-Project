@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from backend.app.models.domain import TriageResult
 from backend.app.models.enums import Category, Severity
+from backend.app.models.llm import LlmAssist
 from backend.app.services import patient_service
 
 HIGH_FEVER_C = 39.5
@@ -248,3 +249,20 @@ def _classify(text: str) -> TriageResult:
     if category is Category.FEVER:
         severe = severe or _matches(lowered, _FEVER_WARNING)
     return TriageResult(category=category, severity=Severity.AMBER if severe else Severity.GREEN, call_119=False)
+
+
+_RANK = {Severity.GREEN: 0, Severity.AMBER: 1, Severity.RED: 2}
+
+
+def merge_assist(rules: TriageResult, assist: LlmAssist) -> TriageResult:
+    """The rules result, refined by the LLM's triage hint. The model never lowers a severity; alone it
+    raises only up to AMBER, and to RED only with danger_signs=true. Its category is taken only when
+    the rules found OTHER. 119 follows the final severity (never dropped). Patient stays the rules'."""
+    model = Severity(assist.severity.lower())
+    if model is Severity.RED and not assist.danger_signs:
+        model = Severity.AMBER
+    severity = max(rules.severity, model, key=_RANK.__getitem__)
+    category = assist.category if rules.category is Category.OTHER and assist.category is not Category.OTHER \
+        else rules.category
+    return rules.model_copy(update={"severity": severity, "category": category,
+                                    "call_119": rules.call_119 or severity is Severity.RED})

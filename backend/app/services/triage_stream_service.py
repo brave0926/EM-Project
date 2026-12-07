@@ -4,10 +4,11 @@ The controller passes in the graph's node updates (graph/triage_graph.stream_upd
 service turns them into events, in the order the nodes finish:
 
     chat (not about an injury or sickness: an assistant reply, then done), or
-    triage (rules only, first) -> [context] -> notice* -> er / pharmacy / first_aid (any order) -> notice* -> advice -> done
+    triage (rules only, first) -> [triage refined] -> [context] -> notice* -> er / pharmacy / first_aid (any order) -> notice* -> advice -> done
 
-context comes only when the LLM filled a missing place or time (EM_LLM=anthropic). done carries
-the LLM timings and outcome.
+A second triage event (refined=true) comes only when the LLM's triage assist raised the severity or
+set the category; context only when the LLM filled a missing place or time (EM_LLM=anthropic or
+gemini). done carries the LLM timings and outcome.
 
 The whole stream is capped at RT-105: when the cap hits, the graph is closed (its running
 workers are cancelled), missing workers get an UNAVAILABLE notice, the advice comes from the
@@ -73,7 +74,7 @@ class _Run:
         return [NoticeEvent(notice=n, t_ms=self.stamp()) for n in fresh]
 
 
-def _triage_event(run: _Run, update: dict[str, Any]) -> TriageEvent:
+def _triage_event(run: _Run, update: dict[str, Any], refined: bool = False) -> TriageEvent:
     triage: TriageResult = update["triage"]
     language: Language = update["language"]
     red = triage.severity is Severity.RED
@@ -86,7 +87,8 @@ def _triage_event(run: _Run, update: dict[str, Any]) -> TriageEvent:
         location=StreamLocation(**update["location"].model_dump(), source=update["location_source"]),
         at_time=None if red else update.get("at_time"),
         prompt_119=advice_service.prompt_119(language) if red else None,
-        t_ms=run.stamp("triage"),
+        refined=refined,
+        t_ms=run.stamp("refined" if refined else "triage"),
     )
 
 
@@ -102,6 +104,8 @@ def _events(run: _Run, node: str, update: dict[str, Any]) -> list[StreamEvent]:
         return [_triage_event(run, update), *run.new_notices(notices)]
     if node == "extract":
         events: list[StreamEvent] = []
+        if "triage" in update:  # the LLM's triage assist raised the severity or set the category
+            events.append(_triage_event(run, run.state, refined=True))
         if "location" in update or "at_time" in update:
             loc = run.state["location"]
             events.append(ContextEvent(location=StreamLocation(**loc.model_dump(), source=run.state["location_source"]),

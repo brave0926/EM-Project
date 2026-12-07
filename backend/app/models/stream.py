@@ -26,6 +26,7 @@ class TriageEvent(BaseModel):
     location: StreamLocation
     at_time: str | None  # local time for pharmacy hours; None for critical cases
     prompt_119: str | None  # the 119 line in the user's language, for RED only
+    refined: bool = False  # a second triage event: the LLM's triage assist raised the severity or set the category
     t_ms: int = Field(ge=0)
 
 

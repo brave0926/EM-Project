@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from backend.app.clients.llm_client import SELECT_MAX_IDS, get_llm_client
 from backend.app.core.config import END_TO_END_S, LLM_RESERVE_S, LLM_REWRITE_MAX_CHARS, LLM_TIMEOUT_S
 from backend.app.models.enums import Language, LlmOutcome
-from backend.app.models.llm import LlmChat, LlmContext, LlmJob
+from backend.app.models.llm import LlmAssist, LlmChat, LlmContext, LlmJob
 from backend.app.services import content_safety, request_timing
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,9 @@ async def _run(job: str, call: Callable[[], Awaitable[str]], check: Callable[[st
     else:
         try:
             value = check(await asyncio.wait_for(call(), budget))
+        except NotImplementedError:  # the client does not offer this job: as if off, no fallback
+            log.info("llm %s off (not offered by the client)", job)
+            return None, LlmJob(outcome=LlmOutcome.OFF)
         except TimeoutError:
             outcome = LlmOutcome.TIMEOUT
         except _Invalid:
@@ -163,3 +166,19 @@ async def chat_reply(query: str, language: Language) -> tuple[LlmChat | None, Ll
     """(medical or not + reply, or None on any failure, job). The caller triages on None or medical."""
     chat, job = await _run("chat", lambda: get_llm_client().chat(query, language), parse_chat)
     return (chat if isinstance(chat, LlmChat) else None), job
+
+
+def parse_assist(raw: str) -> LlmAssist:
+    """Strict JSON {"category", "severity", "danger_signs", "language"}: known category, RED/AMBER/GREEN,
+    a real boolean, a known language, no extra keys. Anything else is invalid (and ignored)."""
+    try:
+        return LlmAssist.model_validate_json(raw.strip())
+    except (ValueError, ValidationError):
+        raise _Invalid from None
+
+
+async def triage_assist(query: str, language: Language) -> tuple[LlmAssist | None, LlmJob]:
+    """(the LLM's triage hint, or None on any failure, job). The caller merges it into the rules
+    result with classifier_service.merge_assist; on None the rules stand alone."""
+    hint, job = await _run("assist", lambda: get_llm_client().triage_assist(query, language), parse_assist)
+    return (hint if isinstance(hint, LlmAssist) else None), job

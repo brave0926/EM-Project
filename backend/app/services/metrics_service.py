@@ -121,6 +121,7 @@ def build_record(
         llm_extract_ms=llm.extract_ms,
         llm_rewrite_ms=llm.rewrite_ms,
         llm_select_ms=llm.select_ms,
+        llm_assist_ms=llm.assist_ms,
         llm_outcome=llm.outcome,
         first_aid_entry=fa.entry if fa else None,
         first_aid_ms=fa.ms if fa else None,
@@ -209,6 +210,7 @@ def summarise(
             extract_ms=contract_stats("LLM", "extract_ms", LLM_MS, _within((r.llm_extract_ms for r in records), LLM_MS)),
             rewrite_ms=contract_stats("LLM", "rewrite_ms", LLM_MS, _within((r.llm_rewrite_ms for r in records), LLM_MS)),
             select_ms=contract_stats("LLM", "select_ms", LLM_MS, _within((r.llm_select_ms for r in records), LLM_MS)),
+            assist_ms=contract_stats("LLM", "assist_ms", LLM_MS, _within((r.llm_assist_ms for r in records), LLM_MS)),
             outcomes={o.value: sum(r.llm_outcome is o for r in records) for o in LlmOutcome},
         ),
         first_aid=FirstAidSummary(

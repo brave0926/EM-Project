@@ -1,6 +1,7 @@
 """LLM port and clients. No FastAPI, no mcp_server imports; never logs the key or user text.
 
-Four jobs only: chat (user query -> JSON {"medical", "reply"}: is it about health, and a short
+Five jobs only: triage_assist (user query -> JSON {"category", "severity", "danger_signs",
+"language"}: a hint the rules may take, see classifier_service.merge_assist), chat (user query -> JSON {"medical", "reply"}: is it about health, and a short
 reply if it is not), rewrite_advice (template advice -> clearer text, same language),
 extract_context (user query -> JSON {"time", "place"}) and select_items (user query + first-aid
 item ids from the knowledge base -> JSON {"ids": [...]}, ids only, never text). Clients return raw text; validation,
@@ -34,7 +35,7 @@ from backend.app.core.config import (
     llm_model,
 )
 from backend.app.models.chaos import ChaosMode
-from backend.app.models.enums import Language
+from backend.app.models.enums import Category, Language
 from backend.app.models.llm import KNOWN_PLACES
 
 log = logging.getLogger(__name__)
@@ -91,6 +92,30 @@ CHAT_SCHEMA: dict[str, Any] = {
 }
 
 
+ASSIST_SYSTEM = """You help triage an emergency message (English, Russian, Chinese or Korean) in Chungju, Korea.
+Return JSON with:
+- category: one of {categories}; "other" if none fits.
+- severity: "RED" (life-threatening now), "AMBER" (needs a doctor or an ER soon) or "GREEN" (minor:
+  self-care or a pharmacy).
+- danger_signs: true only if the message itself states a life-threatening sign (not breathing,
+  unconscious, bleeding that will not stop, chest pain, choking, seizure, swelling of the throat or
+  tongue, sudden weakness on one side, severe burn over a large area), else false.
+- language: the message language, one of en, ru, zh, ko.
+Judge only what the message says; never guess. If unsure, use "AMBER"."""
+
+ASSIST_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "category": {"type": "string", "enum": [c.value for c in Category]},
+        "severity": {"type": "string", "enum": ["RED", "AMBER", "GREEN"]},
+        "danger_signs": {"type": "boolean"},
+        "language": {"type": "string", "enum": [lang.value for lang in Language]},
+    },
+    "required": ["category", "severity", "danger_signs", "language"],
+    "additionalProperties": False,
+}
+
+
 def select_schema(ids: list[str]) -> dict[str, Any]:
     return {
         "type": "object",
@@ -123,6 +148,11 @@ class LlmClient(ABC):
         """Return JSON text {"medical": bool, "reply": str}; reply is empty when medical."""
         raise NotImplementedError
 
+    async def triage_assist(self, query: str, language: Language) -> str:
+        """Return JSON text {"category", "severity": RED|AMBER|GREEN, "danger_signs": bool, "language"}.
+        A client without this job raises NotImplementedError: the service then skips it (outcome off)."""
+        raise NotImplementedError
+
 
 class NoLlm(LlmClient):
     enabled = False
@@ -138,6 +168,9 @@ class NoLlm(LlmClient):
 
     async def chat(self, query: str, language: Language) -> str:
         return json.dumps({"medical": True, "reply": ""})
+
+    async def triage_assist(self, query: str, language: Language) -> str:
+        raise NotImplementedError  # never called: enabled is False
 
 
 class AnthropicLlm(LlmClient):
@@ -190,6 +223,17 @@ class AnthropicLlm(LlmClient):
             system=CHAT_SYSTEM.format(language=LANGUAGE_NAMES[language]),
             thinking={"type": "disabled"},
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": CHAT_SCHEMA}},
+            messages=[{"role": "user", "content": f"<message lang=\"{language.value}\">\n{query}\n</message>"}],
+        )
+        return _text(response)
+
+    async def triage_assist(self, query: str, language: Language) -> str:
+        response = await self._client.messages.create(
+            model=self.model,
+            max_tokens=100,
+            system=ASSIST_SYSTEM.format(categories=", ".join(c.value for c in Category)),
+            thinking={"type": "disabled"},
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": ASSIST_SCHEMA}},
             messages=[{"role": "user", "content": f"<message lang=\"{language.value}\">\n{query}\n</message>"}],
         )
         return _text(response)
@@ -272,6 +316,10 @@ class GeminiLlm(LlmClient):
         return await self._generate(CHAT_SYSTEM.format(language=LANGUAGE_NAMES[language]),
                                     f"<message lang=\"{language.value}\">\n{query}\n</message>", 300, CHAT_SCHEMA)
 
+    async def triage_assist(self, query: str, language: Language) -> str:
+        return await self._generate(ASSIST_SYSTEM.format(categories=", ".join(c.value for c in Category)),
+                                    f"<message lang=\"{language.value}\">\n{query}\n</message>", 100, ASSIST_SCHEMA)
+
     async def aclose(self) -> None:
         await self._http.aclose()
 
@@ -327,6 +375,9 @@ class ChaosLlmClient(LlmClient):
 
     async def chat(self, query: str, language: Language) -> str:
         return await self._apply(lambda: self._inner.chat(query, language))
+
+    async def triage_assist(self, query: str, language: Language) -> str:
+        return await self._apply(lambda: self._inner.triage_assist(query, language))
 
 
 def build_llm_client() -> LlmClient:

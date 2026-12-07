@@ -38,6 +38,7 @@ class MetricsRecordSchema(BaseModel):
     llm_extract_ms: int | None = Field(description="LLM context extraction; null when not called.")
     llm_rewrite_ms: int | None = Field(description="LLM advice rewrite; null when not called.")
     llm_select_ms: int | None = Field(default=None, description="LLM first-aid item selection; null when not called.")
+    llm_assist_ms: int | None = Field(default=None, description="LLM triage assist; null when not called.")
     llm_outcome: LlmOutcome = Field(description="Worst LLM outcome of the request; off when no call.")
     first_aid_entry: str | None = Field(default=None, description="First-aid entry (category or generic).")
     first_aid_ms: int | None = Field(default=None, description="first_aid_worker time; null if it did not finish.")
@@ -55,6 +56,7 @@ class LlmSummarySchema(BaseModel):
     extract_ms: ContractStatsSchema = Field(description="LLM context extraction latency (limit LLM_TIMEOUT_S).")
     rewrite_ms: ContractStatsSchema = Field(description="LLM advice rewrite latency (limit LLM_TIMEOUT_S).")
     select_ms: ContractStatsSchema = Field(description="LLM first-aid item selection latency (limit LLM_TIMEOUT_S).")
+    assist_ms: ContractStatsSchema = Field(description="LLM triage assist latency (limit LLM_TIMEOUT_S).")
     outcomes: dict[str, int] = Field(description="Requests per LLM outcome: ok, timeout, invalid, error, off.")
 
 

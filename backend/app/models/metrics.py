@@ -35,6 +35,7 @@ class MetricsRecord(BaseModel):
     llm_extract_ms: int | None = Field(default=None, ge=0)
     llm_rewrite_ms: int | None = Field(default=None, ge=0)
     llm_select_ms: int | None = Field(default=None, ge=0)
+    llm_assist_ms: int | None = Field(default=None, ge=0)
     llm_outcome: LlmOutcome = LlmOutcome.OFF
     first_aid_entry: str | None = None  # knowledge-base entry (a category or "generic"), never user text
     first_aid_ms: int | None = Field(default=None, ge=0)
@@ -63,6 +64,7 @@ class LlmSummary(BaseModel):
     extract_ms: ContractStats  # limit = LLM_TIMEOUT_S
     rewrite_ms: ContractStats
     select_ms: ContractStats
+    assist_ms: ContractStats
     outcomes: dict[str, int]  # ok, timeout, invalid, error, off (requests in the window)
 
 

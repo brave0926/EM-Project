@@ -42,7 +42,7 @@ class RequestTiming:
         outcome = next((o for o in _WORST_FIRST if o in ran), LlmOutcome.OFF)
         return LlmStats(extract_ms=self.llm_ms.get("extract"), rewrite_ms=self.llm_ms.get("rewrite"),
                         select_ms=self.llm_ms.get("select"), chat_ms=self.llm_ms.get("chat"),
-                        outcome=outcome)
+                        assist_ms=self.llm_ms.get("assist"), outcome=outcome)
 
 
 def chaos_active() -> bool:
