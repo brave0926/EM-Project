@@ -15,7 +15,7 @@ from time import perf_counter
 
 from pydantic import ValidationError
 
-from backend.app.clients.llm_client import SELECT_MAX_IDS, get_llm_client
+from backend.app.clients.llm_client import SELECT_MAX_IDS, LlmError, get_llm_client
 from backend.app.core.config import END_TO_END_S, LLM_RESERVE_S, LLM_REWRITE_MAX_CHARS, LLM_TIMEOUT_S
 from backend.app.models.enums import Language, LlmOutcome
 from backend.app.models.llm import LlmAssist, LlmChat, LlmContext, LlmJob
@@ -50,7 +50,7 @@ async def _run(job: str, call: Callable[[], Awaitable[str]], check: Callable[[st
         return None, LlmJob(outcome=LlmOutcome.OFF)
     budget = budget_s()
     t0 = perf_counter()
-    value, outcome = None, LlmOutcome.OK
+    value, outcome, error = None, LlmOutcome.OK, None
     if budget <= 0:
         outcome = LlmOutcome.TIMEOUT  # no time left: never start a call that would break RT-105
     else:
@@ -63,13 +63,18 @@ async def _run(job: str, call: Callable[[], Awaitable[str]], check: Callable[[st
             outcome = LlmOutcome.TIMEOUT
         except _Invalid:
             outcome = LlmOutcome.INVALID
-        except Exception as exc:  # SDK, network, refusal: the class name only, never the message
-            log.info("llm %s error %s", job, type(exc).__name__)
+        except LlmError as exc:  # built by the client from safe parts only (status, redacted provider message)
+            error = str(exc)
+            log.info("llm %s error %s", job, error)
+            outcome = LlmOutcome.ERROR
+        except Exception as exc:  # SDK, network: the class name only, never the message
+            error = type(exc).__name__
+            log.info("llm %s error %s", job, error)
             outcome = LlmOutcome.ERROR
     ms = max(0, round((perf_counter() - t0) * 1000)) if budget > 0 else None
     log.info("llm %s %s %s ms", job, outcome.value, ms)
     request_timing.note_llm(job, ms, outcome)
-    return value, LlmJob(outcome=outcome, ms=ms)
+    return value, LlmJob(outcome=outcome, ms=ms, error=error)
 
 
 def check_rewrite(text: str, template: str, required: Sequence[str]) -> str:
@@ -180,5 +185,5 @@ def parse_assist(raw: str) -> LlmAssist:
 async def triage_assist(query: str, language: Language) -> tuple[LlmAssist | None, LlmJob]:
     """(the LLM's triage hint, or None on any failure, job). The caller merges it into the rules
     result with classifier_service.merge_assist; on None the rules stand alone."""
-    hint, job = await _run("assist", lambda: get_llm_client().triage_assist(query, language), parse_assist)
+    hint, job = await _run("triage_assist", lambda: get_llm_client().triage_assist(query, language), parse_assist)
     return (hint if isinstance(hint, LlmAssist) else None), job

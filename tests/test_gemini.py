@@ -217,3 +217,70 @@ def test_gemini_text_skips_thoughts():
     assert _gemini_text(answer("ok", thought="hmm")) == "ok"
     with pytest.raises(LlmError):
         _gemini_text(answer("", thought="hmm"))
+
+
+# --- why a call failed: status + Google's message, never the key or the sent text ------------------
+
+GOOGLE_ERRORS = {  # status -> (error.status, message as Google writes it)
+    400: ("INVALID_ARGUMENT", "API key not valid. Please pass a valid API key."),
+    401: ("UNAUTHENTICATED", "Request had invalid authentication credentials."),
+    403: ("PERMISSION_DENIED", "Method doesn't allow unregistered callers."),
+    404: ("NOT_FOUND", "models/gemini-9-flash is not found for API version v1beta, or is not supported."),
+    429: ("RESOURCE_EXHAUSTED", "You exceeded your current quota, please check your plan and billing details."),
+}
+
+
+def google_error(status, echo=""):
+    code, message = GOOGLE_ERRORS[status]
+    body = {"error": {"code": status, "message": message + echo, "status": code,
+                      "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "x"}]}}
+    return lambda request: httpx.Response(status, json=body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", sorted(GOOGLE_ERRORS))
+async def test_http_error_shows_status_and_google_message(gemini, caplog, status):
+    gemini(google_error(status))
+    with caplog.at_level("DEBUG"):
+        hint, job = await llm_service.triage_assist(QUERY, Language.EN)
+    message = GOOGLE_ERRORS[status][1]
+    assert hint is None and job.outcome is LlmOutcome.ERROR
+    assert job.error.startswith(f"{status} ") and message[:40] in job.error
+    assert f"llm triage_assist error {status} {message[:40]}" in caplog.text
+    assert KEY not in caplog.text and KEY not in job.error and "burn" not in caplog.text.lower()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", sorted(GOOGLE_ERRORS))
+async def test_echoed_key_and_text_are_redacted(gemini, caplog, status):
+    gemini(google_error(status, echo=f" key={KEY} other=AIzaSyA1234567890abcdefghijklmnop text={QUERY}"))
+    with caplog.at_level("DEBUG"):
+        _, job = await llm_service.extract_context(QUERY, Language.EN)
+    for out in (job.error, caplog.text):
+        assert KEY not in out and "AIzaSyA1234567890" not in out and QUERY not in out
+    assert "[redacted]" in job.error and len(job.error) <= 4 + 160
+
+
+@pytest.mark.asyncio
+async def test_error_without_json_body_gives_the_status(gemini):
+    gemini(lambda request: httpx.Response(502, text="<html>Bad Gateway</html>"))
+    _, job = await llm_service.extract_context(QUERY, Language.EN)
+    assert job.outcome is LlmOutcome.ERROR and job.error == "502"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", sorted(GOOGLE_ERRORS))
+async def test_llm_smoke_gemini_prints_why_and_never_the_key(monkeypatch, capsys, status):
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parent.parent / "scripts" / "llm_smoke.py"
+    spec = importlib.util.spec_from_file_location("llm_smoke_under_test", path)
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    server = Server(google_error(status, echo=f" key={KEY}"))
+    monkeypatch.setattr(smoke, "GeminiLlm", lambda **kw: GeminiLlm(**kw, transport=httpx.MockTransport(server.handler)))
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    assert await smoke.gemini_chips() == 1  # every job failed
+    out = capsys.readouterr().out
+    assert f"[{status} {GOOGLE_ERRORS[status][1][:30]}" in out
+    assert KEY not in out and server.requests

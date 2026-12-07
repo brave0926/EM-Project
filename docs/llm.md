@@ -44,8 +44,11 @@ EM_GEMINI_THINKING=            # optional thinkingLevel, default minimal; "off" 
 `httpx` (no Google SDK). It uses the same prompts and JSON schemas as `AnthropicLlm`
 (`responseMimeType: application/json` + `responseJsonSchema`), the same `LLM_TIMEOUT_S` budget, no
 retries, and the same validation in `services/llm_service.py`. The key goes only in the
-`x-goog-api-key` header, never in the URL or a log line. An HTTP error becomes `LlmError("http_<status>")`
-(the body is not read, since it may echo the request); a block or a safety stop is a refusal; a
+`x-goog-api-key` header, never in the URL or a log line. An HTTP error becomes `LlmError("<status> <Google error.message>")`:
+only the `error.message` field is read, put on one line, cut to 160 characters, and the key, anything
+shaped like a Google API key and every line of the text that was sent are replaced by `[redacted]`.
+It is logged as `llm <job> error <status> <message>` (e.g. `llm triage_assist error 404 models/... is
+not found ...`) and printed by `llm_smoke.py --gemini` after the outcome; a block or a safety stop is a refusal; a
 `MAX_TOKENS` stop is an error (cut-off JSON); `thought` parts are skipped; an HTTP timeout counts as
 `timeout`. An `EM_GEMINI_MODEL` that is not a plain model id (it goes into the URL path) turns the LLM off.
 
@@ -115,7 +118,8 @@ On a timeout, error or invalid output the request continues on rules and templat
 ## Privacy
 
 Nothing in `/metrics`, the logs or the SQLite fallback cache holds the user's text or the key. The
-log line per job is `llm <job> <outcome> <ms> ms`, and errors log only the exception class name
+log line per job is `llm <job> <outcome> <ms> ms`; errors log the `LlmError` text (a code, or the
+redacted HTTP status + provider message above) or else only the exception class name
 (`tests/test_llm.py::test_logs_hold_no_user_text_and_no_key`). The message itself is sent to the
 Anthropic API when `EM_LLM=anthropic`, or to the Gemini API when `EM_LLM=gemini`. Request coordinates
 are never sent (`tests/test_gemini.py::test_triage_sends_no_coordinates`); the rewrite job sends the

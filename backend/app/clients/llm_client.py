@@ -126,7 +126,9 @@ def select_schema(ids: list[str]) -> dict[str, Any]:
 
 
 class LlmError(Exception):
-    """The LLM answered but not usably (refusal, no text). Message: a short code, never user text."""
+    """The LLM answered but not usably (refusal, no text, HTTP error). Message: a short code, or for an
+    HTTP error the status and the provider's error message with the key and the sent text redacted.
+    It is logged and printed, so it never holds the key or the request body."""
 
 
 class LlmClient(ABC):
@@ -255,6 +257,8 @@ def _text(response: Any) -> str:
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _GEMINI_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")  # goes into the URL path
+_API_KEY_LIKE = re.compile(r"AIza[0-9A-Za-z_\-]{20,}")  # Google API key shape
+GEMINI_ERROR_MAX_CHARS = 160
 _GEMINI_REFUSAL = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"}
 GEMINI_THINKING_MARGIN = 256  # thinking tokens count against maxOutputTokens
 
@@ -268,6 +272,7 @@ class GeminiLlm(LlmClient):
         if not _GEMINI_MODEL_ID.match(model):
             raise ValueError("bad Gemini model id")
         self.model = model
+        self._key = api_key  # only to redact it from error messages; sent in the header
         self._thinking = thinking
         self._url = GEMINI_URL.format(model=model)
         self._http = httpx.AsyncClient(timeout=timeout_s, transport=transport,
@@ -291,7 +296,8 @@ class GeminiLlm(LlmClient):
         except httpx.TimeoutException:
             raise TimeoutError from None  # the service reports it as a timeout
         if response.status_code != 200:
-            raise LlmError(f"http_{response.status_code}")  # status only: the body may echo the request
+            sent = [line.strip() for line in user.splitlines()]  # the message (or advice) lines, each on its own
+            raise LlmError(_gemini_error(response, secrets=(self._key, *sorted(sent, key=len, reverse=True))))
         try:
             data = response.json()
         except ValueError:
@@ -322,6 +328,28 @@ class GeminiLlm(LlmClient):
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+
+def _gemini_error(response: httpx.Response, secrets: tuple[str, ...]) -> str:
+    """'<status> <Google error.message>', one line, at most GEMINI_ERROR_MAX_CHARS. The key, anything
+    shaped like a Google API key and the text that was sent are replaced by [redacted]; only the
+    message field is read, never the rest of the body."""
+    message = ""
+    try:
+        data = response.json()
+        if isinstance(data, dict) and isinstance(data.get("error"), dict):
+            raw = data["error"].get("message")
+            message = raw if isinstance(raw, str) else ""
+    except ValueError:
+        pass
+    for secret in secrets:
+        if secret and len(secret) >= 4:
+            message = message.replace(secret, "[redacted]")
+    message = _API_KEY_LIKE.sub("[redacted]", message)
+    message = " ".join(message.split())
+    if len(message) > GEMINI_ERROR_MAX_CHARS:
+        message = message[:GEMINI_ERROR_MAX_CHARS - 3] + "..."
+    return f"{response.status_code} {message}".strip()
 
 
 def _gemini_text(data: Any) -> str:

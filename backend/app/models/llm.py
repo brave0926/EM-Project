@@ -46,6 +46,7 @@ class LlmAssist(BaseModel):
 class LlmJob(BaseModel):
     outcome: LlmOutcome
     ms: int | None = Field(default=None, ge=0)  # None when no call was made
+    error: str | None = None  # why an error happened (LlmError text: status + provider message, redacted); never the key
 
 
 class LlmStats(BaseModel):

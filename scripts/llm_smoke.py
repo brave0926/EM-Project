@@ -108,7 +108,8 @@ async def gemini_chips() -> int:
     def row(name: str, job_name: str, job, result: str) -> None:
         counts.setdefault(job_name, {}).setdefault(job.outcome.value, 0)
         counts[job_name][job.outcome.value] += 1
-        print(f"{name:6} {job_name:8} {job.outcome.value:8} {str(job.ms):>5}  {result}")
+        why = f"  [{job.error}]" if job.error else ""  # status + Google's message, key redacted
+        print(f"{name:6} {job_name:8} {job.outcome.value:8} {str(job.ms):>5}  {result}{why}")
 
     try:
         for lang, texts in CHIPS.items():
