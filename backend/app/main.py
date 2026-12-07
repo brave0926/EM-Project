@@ -21,6 +21,9 @@ from backend.app.controllers import (
     triage_stream_controller,
 )
 from backend.app.core.config import FRONTEND_DIR, demo_chaos_enabled, settings
+from backend.app.core.logging_setup import quiet_http_loggers
+
+quiet_http_loggers()  # httpx would log request URLs (keys in query strings) at INFO
 
 MCP_ERROR_STATUS = {"UNAVAILABLE": 503, "TIMEOUT": 504, "TOOL_ERROR": 502, "BAD_RESPONSE": 502}
 

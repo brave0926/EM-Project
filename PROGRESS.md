@@ -7,10 +7,10 @@ If this file and the repo disagree, the repo wins. No keys, tokens, personal dat
 
 - Date: 2026-12-07 (W9). Deadline: 2026-12-16.
 - Branch: `main`
-- Last commit: `e0e2342 feat(graph): LLM triage assist may raise severity or fill OTHER, never lower` (then the smoke/progress commit)
-- Origin: `origin/main` = `0d265f6`; local is ahead by `f18413a` (progress), `3b4a7ad`, `e0e2342` and the N5b smoke/progress commit. Not pushed
+- Last commit: the serviceKey log fix (`fix(logging)`, this progress update included)
+- Origin: `origin/main` = `0d265f6`; local is ahead by `f18413a`, `3b4a7ad`, `e0e2342`, `736d72c` and the log fix. Not pushed
 - Tags (all pushed): v0.2, v0.3, v0.4-arch-study, v0.5-framework-agent, v0.6-mcp-integrated, midterm-demo-v0.6, v0.7-multi-agent, v0.9-realtime-sse, v1.0-reliable-agent
-- Tests: 1383 passed (`uv run pytest -q`, 2026-12-07)
+- Tests: 1387 passed (`uv run pytest -q`, 2026-12-07)
 - Working tree: clean after the progress commit (local-only files are gitignored: `.env`, `em_fallback.db`, `.idea/`, `graphify-out/`, `pixel-agent-desk/`, `.mcp.json`)
 - Provider default: `EM_PROVIDER=mock` (`mcp_server/providers.py`); `live` reads data.go.kr (Chungju)
 - LLM: off by default; `EM_LLM=anthropic` + `ANTHROPIC_API_KEY`, or `EM_LLM=gemini` + `GEMINI_API_KEY` (`docs/llm.md`). Real API runs (both providers) unverified
@@ -78,6 +78,7 @@ Not yet measured: concurrent load and a deployed server over a real network (N7)
 
 - N5b Gemini adapter `3b4a7ad`: `GeminiLlm` over plain HTTPS (httpx, no SDK), `EM_LLM=gemini`, `GEMINI_API_KEY`, `EM_GEMINI_MODEL` (default `gemini-3.6-flash`), `EM_GEMINI_THINKING` (default `minimal`, `off` = none); all jobs, same validation/budget/LLM_FALLBACK/chaos `llm`; key only in the `x-goog-api-key` header; wired in .env.example, run_dev.sh, compose; 23 tests (`tests/test_gemini.py`, MockTransport: valid, invalid JSON, timeout, wrong id, key missing, HTTP errors, no coordinates/key in body)
 - N5b triage assist `e0e2342`: job `triage_assist` -> strict `{category, severity, danger_signs, language}`, run with `extract` in one budget after the rules `triage` event; `classifier_service.merge_assist` (never lowers; alone up to AMBER; RED only with danger_signs; OTHER -> model category); second `triage` event `refined: true`; `done.llm.assist_ms`, /metrics `llm.assist_ms`; 37 tests (`tests/test_triage_assist.py`); 1383 pass. `scripts/llm_smoke.py --gemini` (20 chips, every job; checked offline with a mock transport and exit 2 without key). **Real Gemini run unverified** (not run, by instruction)
+- Key out of logs: httpx logged data.go.kr URLs with `?serviceKey=` at INFO. `core/logging_setup.quiet_http_loggers()` sets `httpx` and `httpcore` to WARNING at API import (`main.py`) and in `mcp_server.server.main()` (also the container start). `tests/test_log_privacy.py`: no record during mocked ER + pharmacy calls contains `serviceKey` or the key; a control test shows the leak with httpx at INFO; both startups checked. 1387 pass
 
 ## In progress / uncommitted
 
@@ -127,7 +128,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 - No LangGraph checkpointer yet; SQLite is used only for the fallback cache (`clients/fallback_store.py`).
 - Pharmacy radius API returns only today's hours: open status for other days is unknown (`docs/data_sources.md`).
 - `docs/samples/*.xml` are pinned by `tests/test_live_provider.py`: never re-capture them without updating the tests.
-- Keys: `EM_DATA_GO_KR_KEY` (and optional `EM_DATA_GO_KR_KEY_PHARMACY`) live only in `.env` (gitignored). Never print, log or commit them.
+- Keys: `EM_DATA_GO_KR_KEY` (and optional `EM_DATA_GO_KR_KEY_PHARMACY`) live only in `.env` (gitignored). Never print, log or commit them. httpx/httpcore stay at WARNING (`core/logging_setup.py`), since data.go.kr takes the key in the URL; logs written before this fix (e.g. on Render) may still hold it: unverified.
 - Decision: RT-103 is measured from the moment of failure (after the RT-102 timeout fires), not from request start.
 - Decision: chaos is injected around the MCP client (works for mock and live); state in `clients/chaos.py`; OTC never targeted (no breaker). With chaos on under mock, totals stay ~0.5-1 s because the untargeted OTC call keeps the mock delay.
 - Demo chaos must stay off in any public deployment (N7): never set `EM_DEMO_CHAOS=1` there.
@@ -141,7 +142,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 
 Newest first. One line per session; lines beyond the last 10 go to `docs/progress_archive.md`.
 
-- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); 1383 tests pass. Not pushed.
+- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); httpx/httpcore loggers at WARNING so the data.go.kr serviceKey never hits the logs; 1387 tests pass. Not pushed.
 - 2026-11-25: one-page architecture explainer and presentation (claude.ai artifacts, not in repo). Small talk replies instead of AMBER triage (`chat_check`) `699046c`; non-medical text answered by the LLM (or "is someone hurt?" when off), triage only with a health word; 1323 tests pass. Pushed (`0d265f6`); public URL checked: "what's up" / "what's the weather" -> chat + done, "my leg hurts" -> full triage.
 - 2026-11-19: health check: fixed an accidental uncommitted docstring typo in `fallback_service.py` that broke imports (file back to HEAD); 1218 tests pass; public /health 200 (15 s cold start); local tool folders gitignored `cb18f3d`. Next: N8.
 - 2026-11-16: public URL https://em-project-b4c3.onrender.com/ checked: /health 200, SSE stream event by event with lat/lon (source request, 1.2 s). QR code `docs/img/qr-em-project.png` (`5b77429`, not scan-tested). Final UI `053a31e`: no prototype wording, results/notices shown only when needed, trace + RT timings presenter-only (/?demo=1); screenshots EN/KO/demo in headless Chrome; 1218 tests pass.

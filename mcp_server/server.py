@@ -14,6 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from backend.app.core.env import load_env
+from backend.app.core.logging_setup import quiet_http_loggers
 from backend.app.models.domain import ERFacility, Location, PharmacyFacility
 from backend.app.models.enums import Category, Language, Patient
 from backend.app.models.first_aid import FirstAidGuide
@@ -77,6 +78,7 @@ def build_server(provider: DataProvider | None = None) -> MCPServer:
 
 def main() -> None:
     load_env()  # .env: EM_PROVIDER and the data.go.kr keys; the shell environment wins
+    quiet_http_loggers()  # httpx would log data.go.kr URLs with ?serviceKey=... at INFO
     host = os.environ.get("EM_MCP_HOST", "127.0.0.1")
     port = int(os.environ.get("EM_MCP_PORT", "8001"))
     build_server().run("streamable-http", host=host, port=port)
