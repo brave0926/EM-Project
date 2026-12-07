@@ -10,7 +10,7 @@ from backend.app.clients.llm_client import set_llm_client
 from backend.app.clients.mcp_client import McpClient, set_mcp_client
 from backend.app.main import app
 from mcp_server.providers import MockProvider
-from backend.app.services import fallback_service, metrics_service, request_timing
+from backend.app.services import fallback_service, llm_service, metrics_service, request_timing
 from mcp_server.server import build_server
 
 
@@ -28,11 +28,14 @@ def fresh_fallback(tmp_path):
 @pytest.fixture(autouse=True)
 def no_llm(monkeypatch):
     """Every test: no real LLM (EM_LLM and the key unset, so NoLlm); tests install fakes."""
-    for name in ("EM_LLM", "ANTHROPIC_API_KEY", "EM_LLM_MODEL", "GEMINI_API_KEY", "EM_GEMINI_MODEL", "EM_GEMINI_THINKING"):
+    for name in ("EM_LLM", "ANTHROPIC_API_KEY", "EM_LLM_MODEL", "GEMINI_API_KEY", "EM_GEMINI_MODEL", "EM_GEMINI_THINKING",
+                 "EM_LLM_REWRITE"):
         monkeypatch.delenv(name, raising=False)
     set_llm_client(None)
+    llm_service.reset_cooldown()  # no 429 cooldown carried over between tests
     yield
     set_llm_client(None)
+    llm_service.reset_cooldown()
 
 
 @pytest.fixture(autouse=True)

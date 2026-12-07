@@ -7,10 +7,10 @@ If this file and the repo disagree, the repo wins. No keys, tokens, personal dat
 
 - Date: 2026-12-07 (W9). Deadline: 2026-12-16.
 - Branch: `main`
-- Last commit: `7f2febc fix(llm): show HTTP status and Google's error message (redacted) for failed Gemini calls` (then this progress fix)
-- Origin: `origin/main` = `f279551` (N5b and the serviceKey log fix pushed); local is ahead by `7f2febc` and this progress fix. Not pushed
+- Last commit: `perf(llm): fewer LLM calls per message ...` (this progress update included)
+- Origin: `origin/main` = `f279551`; local is ahead by `7f2febc`, `2af141c` and the LLM-calls commit. Not pushed
 - Tags (all pushed): v0.2, v0.3, v0.4-arch-study, v0.5-framework-agent, v0.6-mcp-integrated, midterm-demo-v0.6, v0.7-multi-agent, v0.9-realtime-sse, v1.0-reliable-agent
-- Tests: 1403 passed (`uv run pytest -q`, 2026-12-07)
+- Tests: 1435 passed (`uv run pytest -q`, 2026-12-07)
 - Working tree: clean after the progress commit (local-only files are gitignored: `.env`, `em_fallback.db`, `.idea/`, `graphify-out/`, `pixel-agent-desk/`, `.mcp.json`)
 - Provider default: `EM_PROVIDER=mock` (`mcp_server/providers.py`); `live` reads data.go.kr (Chungju)
 - LLM: off by default; `EM_LLM=anthropic` + `ANTHROPIC_API_KEY`, or `EM_LLM=gemini` + `GEMINI_API_KEY` (`docs/llm.md`). Real API runs (both providers) unverified
@@ -80,6 +80,7 @@ Not yet measured: concurrent load and a deployed server over a real network (N7)
 - N5b triage assist `e0e2342`: job `triage_assist` -> strict `{category, severity, danger_signs, language}`, run with `extract` in one budget after the rules `triage` event; `classifier_service.merge_assist` (never lowers; alone up to AMBER; RED only with danger_signs; OTHER -> model category); second `triage` event `refined: true`; `done.llm.assist_ms`, /metrics `llm.assist_ms`; 37 tests (`tests/test_triage_assist.py`); 1383 pass. `scripts/llm_smoke.py --gemini` (20 chips, every job; checked offline with a mock transport and exit 2 without key). **Real Gemini run unverified** (not run, by instruction)
 - Key out of logs: httpx logged data.go.kr URLs with `?serviceKey=` at INFO. `core/logging_setup.quiet_http_loggers()` sets `httpx` and `httpcore` to WARNING at API import (`main.py`) and in `mcp_server.server.main()` (also the container start). `tests/test_log_privacy.py`: no record during mocked ER + pharmacy calls contains `serviceKey` or the key; a control test shows the leak with httpx at INFO; both startups checked. 1387 pass
 - Gemini errors explained: non-200 -> `LlmError("<status> <error.message>")` (only that field, one line, <= 160 chars, key / API-key-shaped strings / sent text lines redacted); log `llm triage_assist error 404 ...`; `LlmJob.error`, printed by `llm_smoke.py --gemini`; assist job logged as `triage_assist`. 16 tests (400/401/403/404/429, echoed key and text redacted, smoke output without key). 1403 pass
+- Fewer LLM calls (free-tier 429s): assist only for OTHER / ambiguous / short messages (`classifier_service.needs_assist`); extract only with no place or an unparsed time word (`time_service.mentions_time`); rewrite off unless `EM_LLM_REWRITE=1`; select only with >= 4 items (all standard entries still qualify); chat unchanged. Budgets: assist/chat 2.5 s, others `LLM_TIMEOUT_S` 1.5 s. HTTP 429 -> 30 s cooldown (outcome `cooldown`, rules only, no per-request error/notice; one log line at start and end). `llm_smoke --gemini` follows the same rules (16 calls on the 20 chips; `--all-jobs` forces all). 32 tests (`tests/test_llm_budget.py`); 1435 pass
 
 ## In progress / uncommitted
 
@@ -134,6 +135,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 - Decision: chaos is injected around the MCP client (works for mock and live); state in `clients/chaos.py`; OTC never targeted (no breaker). With chaos on under mock, totals stay ~0.5-1 s because the untargeted OTC call keeps the mock delay.
 - Demo chaos must stay off in any public deployment (N7): never set `EM_DEMO_CHAOS=1` there.
 - Decision (user, N5b 2026-12-07): the LLM triage assist may refine the rules: final severity = more severe of rules and model, model alone at most AMBER, RED only from rules or model RED + danger_signs; never lowers; model category only when rules say OTHER. Otherwise an LLM may only rewrite text, extract context, pick first-aid ids, or answer a message that has no health word.
+- Decision (user, W9 2026-12-07): LLM jobs only when needed, rewrite off by default (`EM_LLM_REWRITE=1`), budgets assist/chat 2.5 s and others 1.5 s, 30 s cooldown after HTTP 429. Trade-off: a message with no health word waits up to 2.5 s for `chat`, so RT-101 can be missed for it when the LLM is slow.
 - Decision: Gemini via plain HTTPS (httpx already a dependency), no Google SDK. Default `gemini-3.6-flash` with thinkingLevel `minimal` (Gemini API docs, 2026-12-07); `gemini-3.8-flash` needs `EM_GEMINI_THINKING=low`.
 - Rewrite job sends the template advice (public facility names, distances, phones) to the provider; never the request coordinates or the key.
 - Decision (user, 2026-11-25): a message with no injury/sickness found gets a reply, not a triage: LLM decides when on; when off, ask what happened (119 line, no ERs). Any health/distress/body word still triages (`chat_service.needs_triage`, errs towards triage).
@@ -143,7 +145,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 
 Newest first. One line per session; lines beyond the last 10 go to `docs/progress_archive.md`.
 
-- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); httpx/httpcore loggers at WARNING so the data.go.kr serviceKey never hits the logs; Gemini HTTP errors now show status + Google's message (redacted) in the log and llm_smoke; 1403 tests pass. Pushed up to `f279551`; `7f2febc` not pushed.
+- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); httpx/httpcore loggers at WARNING so the data.go.kr serviceKey never hits the logs; Gemini HTTP errors now show status + Google's message (redacted); fewer LLM calls per message, per-job budgets (assist/chat 2.5 s, others 1.5 s), 30 s cooldown after 429, rewrite off by default; 1435 tests pass. Pushed up to `f279551`; later commits not pushed.
 - 2026-11-25: one-page architecture explainer and presentation (claude.ai artifacts, not in repo). Small talk replies instead of AMBER triage (`chat_check`) `699046c`; non-medical text answered by the LLM (or "is someone hurt?" when off), triage only with a health word; 1323 tests pass. Pushed (`0d265f6`); public URL checked: "what's up" / "what's the weather" -> chat + done, "my leg hurts" -> full triage.
 - 2026-11-19: health check: fixed an accidental uncommitted docstring typo in `fallback_service.py` that broke imports (file back to HEAD); 1218 tests pass; public /health 200 (15 s cold start); local tool folders gitignored `cb18f3d`. Next: N8.
 - 2026-11-16: public URL https://em-project-b4c3.onrender.com/ checked: /health 200, SSE stream event by event with lat/lon (source request, 1.2 s). QR code `docs/img/qr-em-project.png` (`5b77429`, not scan-tested). Final UI `053a31e`: no prototype wording, results/notices shown only when needed, trace + RT timings presenter-only (/?demo=1); screenshots EN/KO/demo in headless Chrome; 1218 tests pass.

@@ -1,8 +1,12 @@
 """Use case: the LLM jobs with budget, validation and fallback. No FastAPI, no I/O of its own.
 
-Every job runs inside LLM_TIMEOUT_S (less if RT-105 is near) and is checked before use; on any
-error, timeout, empty or invalid output the caller keeps its rule/template result. The LLM never
-decides severity or 119. Logs only job, outcome and latency, never the user's text or the key.
+Every job runs inside its own budget (LLM_JOB_TIMEOUT_S: triage_assist and chat 2.5 s; any other
+job LLM_TIMEOUT_S = 1.5 s; less if RT-105 is near) and is checked before use; on any error, timeout,
+empty or invalid output the caller keeps its rule/template result. An HTTP 429 opens a cooldown
+(LLM_COOLDOWN_S): until it ends no call is made (outcome cooldown, rules only, no LLM_FALLBACK, no
+log line per request; one line when it starts and one when it ends). The rewrite job runs only with
+EM_LLM_REWRITE=1. The LLM never lowers a severity or drops 119. Logs only job, outcome and latency
+(and a redacted error text), never the user's text or the key.
 """
 
 from __future__ import annotations
@@ -11,12 +15,20 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from time import perf_counter
+from time import monotonic, perf_counter
 
 from pydantic import ValidationError
 
 from backend.app.clients.llm_client import SELECT_MAX_IDS, LlmError, get_llm_client
-from backend.app.core.config import END_TO_END_S, LLM_RESERVE_S, LLM_REWRITE_MAX_CHARS, LLM_TIMEOUT_S
+from backend.app.core.config import (
+    END_TO_END_S,
+    LLM_COOLDOWN_S,
+    LLM_JOB_TIMEOUT_S,
+    LLM_RESERVE_S,
+    LLM_REWRITE_MAX_CHARS,
+    LLM_TIMEOUT_S,
+    llm_rewrite_enabled,
+)
 from backend.app.models.enums import Language, LlmOutcome
 from backend.app.models.llm import LlmAssist, LlmChat, LlmContext, LlmJob
 from backend.app.services import content_safety, request_timing
@@ -37,18 +49,63 @@ def enabled() -> bool:
     return get_llm_client().enabled
 
 
-def budget_s() -> float:
-    """LLM_TIMEOUT_S, cut so the job ends LLM_RESERVE_S before the RT-105 limit of this request."""
+def job_timeout_s(job: str) -> float:
+    """The job's own budget: LLM_JOB_TIMEOUT_S, else the default LLM_TIMEOUT_S."""
+    return LLM_JOB_TIMEOUT_S.get(job, LLM_TIMEOUT_S)
+
+
+def budget_s(job: str = "") -> float:
+    """The job's budget, cut so the job ends LLM_RESERVE_S before the RT-105 limit of this request."""
+    limit = job_timeout_s(job)
     timing = request_timing.current()
     if timing is None:
-        return LLM_TIMEOUT_S
-    return min(LLM_TIMEOUT_S, END_TO_END_S - LLM_RESERVE_S - timing.elapsed_s())
+        return limit
+    return min(limit, END_TO_END_S - LLM_RESERVE_S - timing.elapsed_s())
+
+
+# --- HTTP 429 cooldown (process-wide) ----------------------------------------------------------------
+
+_clock: Callable[[], float] = monotonic  # tests replace it
+_cooldown_until: float | None = None
+
+
+def cooling_down() -> bool:
+    """True while a 429 cooldown is open. The first check after it ran out logs its end once."""
+    global _cooldown_until
+    if _cooldown_until is None:
+        return False
+    if _clock() < _cooldown_until:
+        return True
+    _cooldown_until = None
+    log.warning("llm cooldown ended: LLM calls resume")
+    return False
+
+
+def _start_cooldown(job: str) -> None:
+    global _cooldown_until
+    if _cooldown_until is not None and _clock() < _cooldown_until:
+        return  # already open (parallel jobs both got 429): one line only
+    _cooldown_until = _clock() + LLM_COOLDOWN_S
+    log.warning("llm cooldown %.0f s after HTTP 429 (%s): rules only until it ends", LLM_COOLDOWN_S, job)
+
+
+def reset_cooldown() -> None:
+    """Tests: close the cooldown without a log line."""
+    global _cooldown_until
+    _cooldown_until = None
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    return getattr(exc, "status_code", None) == 429  # LlmError (Gemini) and the Anthropic SDK's errors
 
 
 async def _run(job: str, call: Callable[[], Awaitable[str]], check: Callable[[str], object]) -> tuple[object, LlmJob]:
     if not enabled():
         return None, LlmJob(outcome=LlmOutcome.OFF)
-    budget = budget_s()
+    if cooling_down():  # rate-limited: rules only, quietly (no error, no LLM_FALLBACK per request)
+        request_timing.note_llm(job, None, LlmOutcome.COOLDOWN)
+        return None, LlmJob(outcome=LlmOutcome.COOLDOWN)
+    budget = budget_s(job)
     t0 = perf_counter()
     value, outcome, error = None, LlmOutcome.OK, None
     if budget <= 0:
@@ -67,10 +124,14 @@ async def _run(job: str, call: Callable[[], Awaitable[str]], check: Callable[[st
             error = str(exc)
             log.info("llm %s error %s", job, error)
             outcome = LlmOutcome.ERROR
+            if _is_rate_limit(exc):
+                _start_cooldown(job)
         except Exception as exc:  # SDK, network: the class name only, never the message
             error = type(exc).__name__
             log.info("llm %s error %s", job, error)
             outcome = LlmOutcome.ERROR
+            if _is_rate_limit(exc):
+                _start_cooldown(job)
     ms = max(0, round((perf_counter() - t0) * 1000)) if budget > 0 else None
     log.info("llm %s %s %s ms", job, outcome.value, ms)
     request_timing.note_llm(job, ms, outcome)
@@ -96,7 +157,10 @@ def check_rewrite(text: str, template: str, required: Sequence[str]) -> str:
 
 
 async def rewrite_advice(template: str, language: Language, required: Sequence[str] = ()) -> tuple[str, LlmJob]:
-    """(advice to show, job). The template comes back on any failure."""
+    """(advice to show, job). The template comes back on any failure, and without EM_LLM_REWRITE=1
+    (default: no call, outcome off; the template is already validated)."""
+    if not llm_rewrite_enabled():
+        return template, LlmJob(outcome=LlmOutcome.OFF)
     text, job = await _run(
         "rewrite",
         lambda: get_llm_client().rewrite_advice(template, language),

@@ -252,6 +252,35 @@ def _classify(text: str) -> TriageResult:
 
 
 _RANK = {Severity.GREEN: 0, Severity.AMBER: 1, Severity.RED: 2}
+SHORT_WORDS = 3  # fewer words than this (CJK: fewer than SHORT_CJK_CHARS characters) = short, little context
+SHORT_CJK_CHARS = 5
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def matched_categories(text: str) -> list[Category]:
+    """Every category whose keywords appear in the text (priority order), CRITICAL included."""
+    return [c for c in _PRIORITY if _matches(text, _KEYWORDS[c])]
+
+
+def is_short(text: str) -> bool:
+    _, compact = _normalise(text)
+    cjk = len(_CJK.findall(compact))
+    if cjk:
+        return cjk < SHORT_CJK_CHARS
+    return len(text.split()) < SHORT_WORDS
+
+
+def needs_assist(text: str, rules: TriageResult) -> bool:
+    """Whether the LLM triage assist can add anything. Yes when the rules found OTHER (no strong
+    keyword), or, below RED, when the text is ambiguous (keywords of two or more categories) or too
+    short to be sure. No when the rules gave one confident category from a known keyword (burn, cut,
+    fever...) in a message of normal length, or RED with a known category (nothing left to raise)."""
+    if rules.category is Category.OTHER:
+        return True
+    if rules.severity is Severity.RED:
+        return False
+    found = set(matched_categories(text)) - {Category.CRITICAL}
+    return len(found) > 1 or is_short(text)
 
 
 def merge_assist(rules: TriageResult, assist: LlmAssist) -> TriageResult:

@@ -26,7 +26,7 @@ if [[ -z "${EM_DEMO_CHAOS:-}" && -f .env ]]; then
   EM_DEMO_CHAOS="$(env_value EM_DEMO_CHAOS)"
 fi
 export EM_DEMO_CHAOS="${EM_DEMO_CHAOS:-}"  # 1 = /demo/chaos on (demo only)
-for name in EM_LLM EM_LLM_MODEL ANTHROPIC_API_KEY EM_GEMINI_MODEL EM_GEMINI_THINKING GEMINI_API_KEY; do
+for name in EM_LLM EM_LLM_REWRITE EM_LLM_MODEL ANTHROPIC_API_KEY EM_GEMINI_MODEL EM_GEMINI_THINKING GEMINI_API_KEY; do
   if [[ -z "${!name:-}" && -f .env ]]; then
     printf -v "$name" '%s' "$(env_value "$name")"
   fi

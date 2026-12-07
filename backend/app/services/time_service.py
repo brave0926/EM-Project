@@ -28,6 +28,21 @@ def _to_24h(hour: int, marker: str | None) -> int | None:
     return hour % 24
 
 
+# Words or digits that suggest a time the rules may have missed ("at two in the night", "полночь").
+_TIME_HINT = re.compile(
+    r"\d|\b(?:am|pm|a\.m|p\.m|o'?clock|noon|midnight|night|tonight|morning|evening|afternoon)\b"
+    r"|(?<!\w)(?:ночь|ночи|ночью|утр|вечер|полноч|полдень)"  # word start: not "внутри"; "час" left out ("сейчас")
+    r"|새벽|오전|오후|밤|저녁|아침|자정|정오"  # bare 시/点 left out (시청 = City Hall, 一点 = a little): digits cover "2시"
+    r"|凌晨|早上|上午|中午|下午|晚上|半夜|午夜"
+)
+
+
+def mentions_time(text: str) -> bool:
+    """True if the text has a digit or a time word, so an LLM may find a time parse_time missed.
+    Without one there is no time to find (the current time is used)."""
+    return bool(_TIME_HINT.search(text.lower()))
+
+
 def parse_time(text: str) -> str | None:
     """Return "HH:MM" (local time) if the text names a clock time, else None."""
     lowered = text.lower()

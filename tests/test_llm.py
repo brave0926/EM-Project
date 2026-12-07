@@ -14,7 +14,7 @@ from backend.app.models.chaos import ChaosMode, ChaosTarget
 
 AMBER = "Severe burn on my hand, near Chungju Station, 2 AM"
 NO_PLACE = "Severe burn on my hand, 2 AM"  # rules find the time, not the place
-NO_TIME = "Severe burn on my hand, near Chungju Station"  # rules find the place, not the time
+NO_TIME = "Severe burn on my hand, near Chungju Station, at two in the night"  # a time word, no time the rules parse
 RED = "He is unconscious, not breathing, near Chungju Station"
 
 
@@ -42,6 +42,12 @@ class FakeLlm(LlmClient):
     async def select_items(self, query, language, items):
         await self._go("select")
         return json.dumps({"ids": [items[0][0]]})  # the first step: a valid selection
+
+
+@pytest.fixture(autouse=True)
+def rewrite_on(monkeypatch):
+    """This module tests the rewrite job, which is off by default (EM_LLM_REWRITE=1 turns it on)."""
+    monkeypatch.setenv("EM_LLM_REWRITE", "1")
 
 
 @pytest.fixture
@@ -289,7 +295,7 @@ async def test_metrics_count_llm_outcomes_without_user_text(api, llm):
     await triage(api, NO_PLACE)
     async with api() as client:
         body = (await client.get("/metrics", params={"recent": 3})).json()
-    assert body["llm"]["outcomes"] == {"ok": 1, "timeout": 0, "invalid": 0, "error": 1, "off": 1}
+    assert body["llm"]["outcomes"] == {"ok": 1, "timeout": 0, "invalid": 0, "error": 1, "cooldown": 0, "off": 1}
     assert body["llm"]["extract_ms"]["count"] == 2 and body["llm"]["rewrite_ms"]["count"] == 2
     assert [r["llm_outcome"] for r in body["recent"]] == ["ok", "error", "off"]
     assert "hand" not in json.dumps(body).lower()  # user text never stored ("burn" is also a category name)

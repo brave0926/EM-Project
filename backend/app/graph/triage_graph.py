@@ -34,7 +34,7 @@ from backend.app.models.domain import (
     TriageOutcome,
     TriageResult,
 )
-from backend.app.models.enums import Category, ChatKind, Language, Notice, Severity
+from backend.app.models.enums import ChatKind, Language, Notice, Severity
 from backend.app.models.first_aid import FirstAidCard
 from backend.app.services import (
     advice_service,
@@ -122,17 +122,20 @@ async def triage_node(state: TriageState) -> TriageState:
 
 
 async def extract_node(state: TriageState) -> TriageState:
-    """LLM refinement after the rules answer was streamed (RT-101), both jobs at once in one budget:
-    extract fills a missing place or time (known places only, never coordinates); triage_assist may
-    raise the severity or fill an OTHER category (classifier_service.merge_assist; never lowers, RED
-    only with danger signs). The workers start after this node, so they use the refined triage.
-    Any failure: the rules stand, notice LLM_FALLBACK."""
+    """LLM refinement after the rules answer was streamed (RT-101), both jobs at once, each only when
+    needed: extract fills a place the rules did not find or a time the text hints at but the rules
+    could not parse (known places only, never coordinates); triage_assist runs only for OTHER, an
+    ambiguous or a short message (classifier_service.needs_assist) and may raise the severity or fill
+    an OTHER category (merge_assist; never lowers, RED only with danger signs). The workers start
+    after this node, so they use the refined triage. Any failure: the rules stand, notice LLM_FALLBACK."""
     if not llm_service.enabled():
         return {}
-    rules = state["triage"]
-    need_place = state["location_source"] == "default"
-    need_time = state.get("at_time") is None and rules.severity is not Severity.RED
-    need_assist = rules.severity is not Severity.RED or rules.category is Category.OTHER  # else nothing to change
+    rules, query = state["triage"], state["query"]
+    need_place = state["location_source"] == "default"  # no request coordinates, no known place in the text
+    # a time only if the text hints at one the rules could not parse (else "now" is right)
+    need_time = (state.get("at_time") is None and rules.severity is not Severity.RED
+                 and time_service.mentions_time(query))
+    need_assist = classifier_service.needs_assist(query, rules)  # OTHER, ambiguous or short only
     if not (need_place or need_time or need_assist):
         return {}
 

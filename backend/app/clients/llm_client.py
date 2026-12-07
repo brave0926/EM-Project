@@ -27,7 +27,7 @@ import httpx
 
 from backend.app.clients.chaos import get_chaos_store
 from backend.app.core.config import (
-    LLM_TIMEOUT_S,
+    LLM_MAX_TIMEOUT_S,
     demo_chaos_enabled,
     gemini_model,
     gemini_thinking,
@@ -128,7 +128,12 @@ def select_schema(ids: list[str]) -> dict[str, Any]:
 class LlmError(Exception):
     """The LLM answered but not usably (refusal, no text, HTTP error). Message: a short code, or for an
     HTTP error the status and the provider's error message with the key and the sent text redacted.
-    It is logged and printed, so it never holds the key or the request body."""
+    It is logged and printed, so it never holds the key or the request body. status_code: the HTTP
+    status for an HTTP error (429 starts the service's cooldown), else None."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class LlmClient(ABC):
@@ -176,9 +181,9 @@ class NoLlm(LlmClient):
 
 
 class AnthropicLlm(LlmClient):
-    """Claude via the official SDK. No retries: a job has LLM_TIMEOUT_S in total."""
+    """Claude via the official SDK. No retries; each job's budget is cut by the service (llm_job_timeout_s)."""
 
-    def __init__(self, api_key: str, model: str, timeout_s: float = LLM_TIMEOUT_S) -> None:
+    def __init__(self, api_key: str, model: str, timeout_s: float = LLM_MAX_TIMEOUT_S) -> None:
         self.model = model
         self._client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0, timeout=timeout_s)
 
@@ -267,7 +272,7 @@ class GeminiLlm(LlmClient):
     """Gemini over plain HTTPS (httpx, generateContent). Same prompts and schemas as AnthropicLlm; the
     key travels only in the x-goog-api-key header (never in the URL, never logged); no retries."""
 
-    def __init__(self, api_key: str, model: str, timeout_s: float = LLM_TIMEOUT_S, thinking: str | None = "minimal",
+    def __init__(self, api_key: str, model: str, timeout_s: float = LLM_MAX_TIMEOUT_S, thinking: str | None = "minimal",
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
         if not _GEMINI_MODEL_ID.match(model):
             raise ValueError("bad Gemini model id")
@@ -297,7 +302,8 @@ class GeminiLlm(LlmClient):
             raise TimeoutError from None  # the service reports it as a timeout
         if response.status_code != 200:
             sent = [line.strip() for line in user.splitlines()]  # the message (or advice) lines, each on its own
-            raise LlmError(_gemini_error(response, secrets=(self._key, *sorted(sent, key=len, reverse=True))))
+            raise LlmError(_gemini_error(response, secrets=(self._key, *sorted(sent, key=len, reverse=True))),
+                           status_code=response.status_code)
         try:
             data = response.json()
         except ValueError:

@@ -13,8 +13,9 @@ from backend.app.models.enums import Category, Language, LlmOutcome, Notice, Sev
 from backend.app.models.llm import LlmAssist
 from backend.app.services import classifier_service, llm_service
 
-AMBER = "Severe burn on my hand, near Chungju Station, 2 AM"  # rules: burn AMBER
-GREEN = "Mild sore throat near Chungju Station"  # rules: minor GREEN
+AMBER = "Severe burn and a cut on my hand, near Chungju Station"  # rules: burn AMBER, ambiguous (burn + cut)
+GREEN = "sore throat"  # rules: minor GREEN, short
+CONFIDENT = "Severe burn on my hand, near Chungju Station, 2 AM"  # rules: burn AMBER, one keyword, normal length
 OTHER = "I touched the hot stove and my skin hurts, near City Hall"  # rules: other AMBER
 RED = "He is unconscious, not breathing, near Chungju Station"  # rules: critical RED
 

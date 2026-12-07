@@ -68,7 +68,8 @@ async def test_valid_extract(gemini):
 
 
 @pytest.mark.asyncio
-async def test_valid_rewrite_chat_and_select(gemini):
+async def test_valid_rewrite_chat_and_select(gemini, monkeypatch):
+    monkeypatch.setenv("EM_LLM_REWRITE", "1")
     template = "Go to Chungju Hospital, 043-000-0000.\nNot medical advice."
     gemini(json_reply(answer("Stay calm. Go to Chungju Hospital, 043-000-0000.\nNot medical advice.")))
     text, job = await llm_service.rewrite_advice(template, Language.EN, ["Chungju Hospital", "043-000-0000"])
@@ -112,7 +113,7 @@ async def test_timeout_is_cut_at_the_budget(gemini):
     loop = asyncio.get_running_loop()
     t0 = loop.time()
     ctx, job = await llm_service.extract_context(QUERY, Language.EN)
-    assert ctx is None and job.outcome is LlmOutcome.TIMEOUT and loop.time() - t0 < 1.5
+    assert ctx is None and job.outcome is LlmOutcome.TIMEOUT and loop.time() - t0 < 2.0  # extract budget 1.5 s
 
 
 @pytest.mark.asyncio

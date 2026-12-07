@@ -128,7 +128,8 @@ async def test_default_no_llm_keeps_template():
 
 
 @pytest.mark.asyncio
-async def test_llm_rewrite_is_used(llm):
+async def test_llm_rewrite_is_used(llm, monkeypatch):
+    monkeypatch.setenv("EM_LLM_REWRITE", "1")
     llm(reply="Clearer text. Call 119 if worse.")
     assert await polish_advice("Call 119.", Language.EN) == "Clearer text. Call 119 if worse."
 

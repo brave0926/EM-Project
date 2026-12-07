@@ -16,7 +16,10 @@ FALLBACK_BUDGET_S = 0.2  # RT-103: serving the last good data after a failure
 BREAKER_FAILURES = 3  # consecutive failures that open a tool's circuit
 BREAKER_OPEN_S = 30.0  # how long an open circuit skips upstream calls
 END_TO_END_S = 6.0  # RT-105: whole triage (the stream is cut off here)
-LLM_TIMEOUT_S = 1.0  # budget per LLM job (extraction, rewrite); the rules/template are used if slower
+LLM_TIMEOUT_S = 1.5  # default budget per LLM job (extract, rewrite, select); rules/template if slower
+LLM_JOB_TIMEOUT_S = {"triage_assist": 2.5, "chat": 2.5}  # per-job budgets; any other job: LLM_TIMEOUT_S
+LLM_MAX_TIMEOUT_S = max([LLM_TIMEOUT_S, *LLM_JOB_TIMEOUT_S.values()])  # HTTP/SDK timeout of the clients
+LLM_COOLDOWN_S = 30.0  # after an HTTP 429 (rate limit) no LLM call is made for this long: rules only
 LLM_RESERVE_S = 0.3  # an LLM job never starts with less than this left before RT-105
 LLM_REWRITE_MAX_CHARS = 900  # the prompt asks for ~600; longer rewrites are discarded
 DEFAULT_LLM_MODEL = "claude-haiku-5-5"
@@ -52,6 +55,16 @@ def gemini_thinking() -> str | None:
     """Gemini thinkingLevel (minimal, low, ...); None (EM_GEMINI_THINKING=off) sends no thinkingConfig."""
     level = os.environ.get("EM_GEMINI_THINKING", "").strip().lower() or DEFAULT_GEMINI_THINKING
     return None if level == "off" else level
+
+
+def llm_job_timeout_s(job: str) -> float:
+    """Budget of one LLM job (before the RT-105 cut): LLM_JOB_TIMEOUT_S, else LLM_TIMEOUT_S."""
+    return LLM_JOB_TIMEOUT_S.get(job, LLM_TIMEOUT_S)
+
+
+def llm_rewrite_enabled() -> bool:
+    """EM_LLM_REWRITE=1 lets the LLM rewrite the advice; default off (the validated template is used)."""
+    return os.environ.get("EM_LLM_REWRITE", "").strip() == "1"
 
 
 def demo_chaos_enabled() -> bool:

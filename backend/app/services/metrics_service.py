@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from backend.app.core.config import (
     END_TO_END_S,
     FALLBACK_BUDGET_S,
+    LLM_JOB_TIMEOUT_S,
     LLM_TIMEOUT_S,
     METRICS_CAPACITY,
     TOOL_TIMEOUT_S,
@@ -40,7 +41,8 @@ TTFT_MS = round(TTFT_S * 1000)
 TOOL_MS = round(TOOL_TIMEOUT_S * 1000)
 FALLBACK_MS = round(FALLBACK_BUDGET_S * 1000)
 TOTAL_MS = round(END_TO_END_S * 1000)
-LLM_MS = round(LLM_TIMEOUT_S * 1000)
+LLM_MS = round(LLM_TIMEOUT_S * 1000)  # extract, rewrite, select
+ASSIST_MS = round(LLM_JOB_TIMEOUT_S["triage_assist"] * 1000)
 
 
 def _utc_now() -> datetime:
@@ -210,7 +212,7 @@ def summarise(
             extract_ms=contract_stats("LLM", "extract_ms", LLM_MS, _within((r.llm_extract_ms for r in records), LLM_MS)),
             rewrite_ms=contract_stats("LLM", "rewrite_ms", LLM_MS, _within((r.llm_rewrite_ms for r in records), LLM_MS)),
             select_ms=contract_stats("LLM", "select_ms", LLM_MS, _within((r.llm_select_ms for r in records), LLM_MS)),
-            assist_ms=contract_stats("LLM", "assist_ms", LLM_MS, _within((r.llm_assist_ms for r in records), LLM_MS)),
+            assist_ms=contract_stats("LLM", "assist_ms", ASSIST_MS, _within((r.llm_assist_ms for r in records), ASSIST_MS)),
             outcomes={o.value: sum(r.llm_outcome is o for r in records) for o in LlmOutcome},
         ),
         first_aid=FirstAidSummary(

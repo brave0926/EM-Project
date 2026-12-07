@@ -20,6 +20,7 @@ services:
       EM_FALLBACK_DB: /data/em_fallback.db
       EM_DEMO_CHAOS: ${EM_DEMO_CHAOS:-}  # 1 = /demo/chaos on (demo only; default off)
       EM_LLM: ${EM_LLM:-}  # anthropic or gemini = LLM jobs on; empty = rules/template only
+      EM_LLM_REWRITE: ${EM_LLM_REWRITE:-}  # 1 = LLM rewrites the advice; empty = template (default)
       EM_LLM_MODEL: ${EM_LLM_MODEL:-}  # empty = claude-haiku-5-5
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       EM_GEMINI_MODEL: ${EM_GEMINI_MODEL:-}  # empty = gemini-3.6-flash

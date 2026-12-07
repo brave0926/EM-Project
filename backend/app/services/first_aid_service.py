@@ -23,6 +23,7 @@ from backend.app.services import classifier_service, llm_service, request_timing
 log = logging.getLogger(__name__)
 # Categories whose entry gives home-care steps: under RED they are replaced by the critical entry.
 STANDARD = {Category.BURN, Category.CUT, Category.FEVER, Category.MINOR}
+SELECT_MIN_ITEMS = 4  # the LLM narrows an entry only when it has at least this many steps + product types
 
 
 def entry_category(triage: TriageResult) -> Category:
@@ -47,7 +48,7 @@ async def get_card(query: str, triage: TriageResult, language: Language) -> tupl
 
     matched = matched_warning_signs(query, guide)
     steps, otc, selected_by, notices = guide.steps, guide.otc_types, "kb", []
-    if guide.kind == "standard":
+    if guide.kind == "standard" and len(guide.steps) + len(guide.otc_types) >= SELECT_MIN_ITEMS:
         ids, job = await llm_service.select_items(
             query, language, [(i.id, i.text) for i in [*steps, *otc]], [s.id for s in steps]
         )

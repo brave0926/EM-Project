@@ -87,4 +87,5 @@ class LlmOutcome(StrEnum):
     TIMEOUT = "timeout"
     INVALID = "invalid"
     ERROR = "error"
+    COOLDOWN = "cooldown"  # skipped: an HTTP 429 started the LLM cooldown (rules only, no LLM_FALLBACK)
     OFF = "off"

@@ -21,7 +21,7 @@ from backend.app.models.enums import LlmOutcome
 from backend.app.models.first_aid import FirstAidStats
 from backend.app.models.llm import LlmStats
 
-_WORST_FIRST = (LlmOutcome.ERROR, LlmOutcome.TIMEOUT, LlmOutcome.INVALID, LlmOutcome.OK)
+_WORST_FIRST = (LlmOutcome.ERROR, LlmOutcome.TIMEOUT, LlmOutcome.INVALID, LlmOutcome.COOLDOWN, LlmOutcome.OK)
 
 
 @dataclass
