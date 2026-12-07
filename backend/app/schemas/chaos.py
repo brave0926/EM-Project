@@ -28,7 +28,7 @@ class ChaosRequestSchema(BaseModel):
     )
 
     target: ChaosTarget = Field(
-        description="er, pharmacy, all (er + pharmacy) or llm (both LLM jobs; needs EM_LLM=anthropic). "
+        description="er, pharmacy, all (er + pharmacy) or llm (the LLM jobs; needs EM_LLM=anthropic or gemini). "
         "OTC is never targeted."
     )
     mode: ChaosMode = Field(

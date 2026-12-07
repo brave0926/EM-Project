@@ -1,4 +1,4 @@
-# LLM: advice rewrite and context extraction (N5)
+# LLM: advice rewrite, context extraction, triage assist (N5, N5b)
 
 The LLM is optional. With it off (the default) the app runs on keyword rules and templates
 alone, exactly as before N5. With it on, it does these jobs, and it can't change anything that
@@ -26,10 +26,29 @@ ANTHROPIC_API_KEY=...          # never commit, print or log it
 EM_LLM_MODEL=                  # optional, default claude-haiku-5-5
 
 scripts/run_dev.sh             # banner shows "LLM anthropic claude-haiku-5-5" or "LLM off"
-docker compose up              # passes EM_LLM, EM_LLM_MODEL, ANTHROPIC_API_KEY to the api container
+docker compose up              # passes EM_LLM, EM_LLM_MODEL, ANTHROPIC_API_KEY and the EM_GEMINI_* / GEMINI_API_KEY settings to the api container
 ```
 
-`EM_LLM` set to anything other than `anthropic`, or a missing key, means `NoLlm`. The services
+Gemini instead of Claude (N5b):
+
+```bash
+EM_LLM=gemini
+GEMINI_API_KEY=...             # never commit, print or log it
+EM_GEMINI_MODEL=               # optional, default gemini-3.6-flash
+EM_GEMINI_THINKING=            # optional thinkingLevel, default minimal; "off" sends none
+                               # (gemini-3.8-flash accepts only low/medium/high: set low there)
+```
+
+`GeminiLlm` (`clients/llm_client.py`) calls `generateContent` over plain HTTPS with the project's
+`httpx` (no Google SDK). It uses the same prompts and JSON schemas as `AnthropicLlm`
+(`responseMimeType: application/json` + `responseJsonSchema`), the same `LLM_TIMEOUT_S` budget, no
+retries, and the same validation in `services/llm_service.py`. The key goes only in the
+`x-goog-api-key` header, never in the URL or a log line. An HTTP error becomes `LlmError("http_<status>")`
+(the body is not read, since it may echo the request); a block or a safety stop is a refusal; a
+`MAX_TOKENS` stop is an error (cut-off JSON); `thought` parts are skipped; an HTTP timeout counts as
+`timeout`. An `EM_GEMINI_MODEL` that is not a plain model id (it goes into the URL path) turns the LLM off.
+
+`EM_LLM` set to anything other than `anthropic` or `gemini`, or a missing key for that provider, means `NoLlm`. The services
 then never call it, add no `LLM_FALLBACK` notice and report `"outcome": "off"`.
 
 ## Budget (`core/config.py`)
@@ -76,8 +95,11 @@ On a timeout, error or invalid output the request continues on rules and templat
 Nothing in `/metrics`, the logs or the SQLite fallback cache holds the user's text or the key. The
 log line per job is `llm <job> <outcome> <ms> ms`, and errors log only the exception class name
 (`tests/test_llm.py::test_logs_hold_no_user_text_and_no_key`). The message itself is sent to the
-Anthropic API when `EM_LLM=anthropic`. Don't enable the SDK's own debug logging
-(`ANTHROPIC_LOG=debug`), since that would log the request bodies.
+Anthropic API when `EM_LLM=anthropic`, or to the Gemini API when `EM_LLM=gemini`. Request coordinates
+are never sent (`tests/test_gemini.py::test_triage_sends_no_coordinates`); the rewrite job sends the
+template advice, which holds the public facility names, distances and phone numbers. Don't enable the
+SDK's own debug logging (`ANTHROPIC_LOG=debug`), since that would log the request bodies. httpx logs
+only the method, URL (no key) and status of a Gemini call.
 
 ## Try it
 
@@ -88,4 +110,5 @@ EM_LLM=anthropic scripts/run_dev.sh          # then, in another shell:
 python scripts/llm_smoke.py --chips http://127.0.0.1:8000   # the 16 demo chips: severity, done.llm, notices
 ```
 
-Only the fixed demo texts are sent. Tests (`tests/test_llm.py`) use a fake client and never call the API.
+Only the fixed demo texts are sent. Tests (`tests/test_llm.py`, `tests/test_gemini.py` with
+`httpx.MockTransport`) use fake clients and never call an API.

@@ -19,9 +19,12 @@ services:
       EM_MCP_URL: http://mcp:8001/mcp
       EM_FALLBACK_DB: /data/em_fallback.db
       EM_DEMO_CHAOS: ${EM_DEMO_CHAOS:-}  # 1 = /demo/chaos on (demo only; default off)
-      EM_LLM: ${EM_LLM:-}  # anthropic = LLM rewrite + context extraction; empty = rules/template only
+      EM_LLM: ${EM_LLM:-}  # anthropic or gemini = LLM jobs on; empty = rules/template only
       EM_LLM_MODEL: ${EM_LLM_MODEL:-}  # empty = claude-haiku-5-5
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EM_GEMINI_MODEL: ${EM_GEMINI_MODEL:-}  # empty = gemini-3.6-flash
+      EM_GEMINI_THINKING: ${EM_GEMINI_THINKING:-}  # empty = minimal; off = no thinkingConfig
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     volumes:
       - fallback-db:/data  # last good facility data survives restarts
     ports:

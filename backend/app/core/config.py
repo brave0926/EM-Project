@@ -20,6 +20,8 @@ LLM_TIMEOUT_S = 1.0  # budget per LLM job (extraction, rewrite); the rules/templ
 LLM_RESERVE_S = 0.3  # an LLM job never starts with less than this left before RT-105
 LLM_REWRITE_MAX_CHARS = 900  # the prompt asks for ~600; longer rewrites are discarded
 DEFAULT_LLM_MODEL = "claude-haiku-5-5"
+DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"  # EM_GEMINI_MODEL overrides
+DEFAULT_GEMINI_THINKING = "minimal"  # EM_GEMINI_THINKING: thinkingLevel; "off" sends none (models differ)
 METRICS_CAPACITY = 1000  # /metrics keeps the last N request records (ring buffer)
 CHAOS_DEFAULT_S = 60  # /demo/chaos: a switch expires after this unless duration_s is given
 CHAOS_MAX_S = 300  # longest allowed chaos activation
@@ -31,12 +33,25 @@ KST = timezone(timedelta(hours=9))  # local time for opening hours (no DST in Ko
 
 
 def llm_mode() -> str:
-    """EM_LLM: "anthropic" turns the LLM on; anything else (default) is "off". Read per call."""
-    return "anthropic" if os.environ.get("EM_LLM", "").strip().lower() == "anthropic" else "off"
+    """EM_LLM: "anthropic" or "gemini" turns the LLM on; anything else (default) is "off". Read per call."""
+    mode = os.environ.get("EM_LLM", "").strip().lower()
+    return mode if mode in ("anthropic", "gemini") else "off"
 
 
 def llm_model() -> str:
+    """Anthropic model (EM_LLM=anthropic)."""
     return os.environ.get("EM_LLM_MODEL", "").strip() or DEFAULT_LLM_MODEL
+
+
+def gemini_model() -> str:
+    """Gemini model (EM_LLM=gemini)."""
+    return os.environ.get("EM_GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+
+
+def gemini_thinking() -> str | None:
+    """Gemini thinkingLevel (minimal, low, ...); None (EM_GEMINI_THINKING=off) sends no thinkingConfig."""
+    level = os.environ.get("EM_GEMINI_THINKING", "").strip().lower() or DEFAULT_GEMINI_THINKING
+    return None if level == "off" else level
 
 
 def demo_chaos_enabled() -> bool:

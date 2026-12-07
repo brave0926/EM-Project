@@ -28,7 +28,7 @@ def fresh_fallback(tmp_path):
 @pytest.fixture(autouse=True)
 def no_llm(monkeypatch):
     """Every test: no real LLM (EM_LLM and the key unset, so NoLlm); tests install fakes."""
-    for name in ("EM_LLM", "ANTHROPIC_API_KEY", "EM_LLM_MODEL"):
+    for name in ("EM_LLM", "ANTHROPIC_API_KEY", "EM_LLM_MODEL", "GEMINI_API_KEY", "EM_GEMINI_MODEL", "EM_GEMINI_THINKING"):
         monkeypatch.delenv(name, raising=False)
     set_llm_client(None)
     yield

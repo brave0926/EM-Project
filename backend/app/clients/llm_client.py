@@ -7,6 +7,7 @@ item ids from the knowledge base -> JSON {"ids": [...]}, ids only, never text). 
 budgets and fallbacks live in services/llm_service.py.
 
     EM_LLM=anthropic + ANTHROPIC_API_KEY -> AnthropicLlm (EM_LLM_MODEL, default claude-haiku-5-5)
+    EM_LLM=gemini + GEMINI_API_KEY       -> GeminiLlm (EM_GEMINI_MODEL, default gemini-3.6-flash; plain HTTPS)
     anything else                         -> NoLlm (never called; rules and template only)
 """
 
@@ -14,17 +15,29 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import re
 from abc import ABC, abstractmethod
 from typing import Any
 
 import anthropic
+import httpx
 
 from backend.app.clients.chaos import get_chaos_store
-from backend.app.core.config import LLM_TIMEOUT_S, demo_chaos_enabled, llm_mode, llm_model
+from backend.app.core.config import (
+    LLM_TIMEOUT_S,
+    demo_chaos_enabled,
+    gemini_model,
+    gemini_thinking,
+    llm_mode,
+    llm_model,
+)
 from backend.app.models.chaos import ChaosMode
 from backend.app.models.enums import Language
 from backend.app.models.llm import KNOWN_PLACES
+
+log = logging.getLogger(__name__)
 
 LANGUAGE_NAMES = {Language.EN: "English", Language.RU: "Russian", Language.ZH: "Simplified Chinese",
                   Language.KO: "Korean"}
@@ -196,6 +209,95 @@ def _text(response: Any) -> str:
     return text
 
 
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+_GEMINI_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")  # goes into the URL path
+_GEMINI_REFUSAL = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"}
+GEMINI_THINKING_MARGIN = 256  # thinking tokens count against maxOutputTokens
+
+
+class GeminiLlm(LlmClient):
+    """Gemini over plain HTTPS (httpx, generateContent). Same prompts and schemas as AnthropicLlm; the
+    key travels only in the x-goog-api-key header (never in the URL, never logged); no retries."""
+
+    def __init__(self, api_key: str, model: str, timeout_s: float = LLM_TIMEOUT_S, thinking: str | None = "minimal",
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        if not _GEMINI_MODEL_ID.match(model):
+            raise ValueError("bad Gemini model id")
+        self.model = model
+        self._thinking = thinking
+        self._url = GEMINI_URL.format(model=model)
+        self._http = httpx.AsyncClient(timeout=timeout_s, transport=transport,
+                                       headers={"x-goog-api-key": api_key, "content-type": "application/json"})
+
+    async def _generate(self, system: str, user: str, max_tokens: int, schema: dict[str, Any] | None = None) -> str:
+        config: dict[str, Any] = {"maxOutputTokens": max_tokens}
+        if self._thinking:
+            config["thinkingConfig"] = {"thinkingLevel": self._thinking}
+            config["maxOutputTokens"] = max_tokens + GEMINI_THINKING_MARGIN
+        if schema is not None:
+            config["responseMimeType"] = "application/json"
+            config["responseJsonSchema"] = schema
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": config,
+        }
+        try:
+            response = await self._http.post(self._url, json=body)
+        except httpx.TimeoutException:
+            raise TimeoutError from None  # the service reports it as a timeout
+        if response.status_code != 200:
+            raise LlmError(f"http_{response.status_code}")  # status only: the body may echo the request
+        try:
+            data = response.json()
+        except ValueError:
+            raise LlmError("bad_response") from None
+        return _gemini_text(data)
+
+    async def rewrite_advice(self, advice: str, language: Language) -> str:
+        return await self._generate(REWRITE_SYSTEM.format(language=LANGUAGE_NAMES[language]),
+                                    f"<advice>\n{advice}\n</advice>", 800)
+
+    async def extract_context(self, query: str, language: Language) -> str:
+        return await self._generate(EXTRACT_SYSTEM.format(places=", ".join(KNOWN_PLACES)),
+                                    f"<message lang=\"{language.value}\">\n{query}\n</message>", 100, EXTRACT_SCHEMA)
+
+    async def select_items(self, query: str, language: Language, items: list[tuple[str, str]]) -> str:
+        listing = "\n".join(f"{item_id}: {text}" for item_id, text in items)
+        return await self._generate(SELECT_SYSTEM.format(max_ids=SELECT_MAX_IDS),
+                                    f"<message lang=\"{language.value}\">\n{query}\n</message>\n<items>\n{listing}\n</items>",
+                                    200, select_schema([i for i, _ in items]))
+
+    async def chat(self, query: str, language: Language) -> str:
+        return await self._generate(CHAT_SYSTEM.format(language=LANGUAGE_NAMES[language]),
+                                    f"<message lang=\"{language.value}\">\n{query}\n</message>", 300, CHAT_SCHEMA)
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+
+def _gemini_text(data: Any) -> str:
+    """The answer text of a generateContent response (thought parts skipped); LlmError if unusable."""
+    if not isinstance(data, dict):
+        raise LlmError("bad_response")
+    if (data.get("promptFeedback") or {}).get("blockReason"):
+        raise LlmError("refusal")
+    candidates = data.get("candidates")
+    if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+        raise LlmError("empty")
+    candidate = candidates[0]
+    reason = candidate.get("finishReason")
+    if reason in _GEMINI_REFUSAL:
+        raise LlmError("refusal")
+    if reason == "MAX_TOKENS":
+        raise LlmError("max_tokens")  # cut off: incomplete text or JSON
+    parts = (candidate.get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought"))
+    if not text.strip():
+        raise LlmError("empty")
+    return text
+
+
 class ChaosLlmClient(LlmClient):
     """Demo failure injection (/demo/chaos target "llm"). error: raise at once; hang: never answer
     (the service budget cuts it); delay: wait delay_ms, then the real call."""
@@ -228,10 +330,20 @@ class ChaosLlmClient(LlmClient):
 
 
 def build_llm_client() -> LlmClient:
-    """From the environment: AnthropicLlm only with EM_LLM=anthropic and a key, else NoLlm."""
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if llm_mode() == "anthropic" and key:
-        return AnthropicLlm(api_key=key, model=llm_model())
+    """From the environment: AnthropicLlm (EM_LLM=anthropic + ANTHROPIC_API_KEY), GeminiLlm
+    (EM_LLM=gemini + GEMINI_API_KEY), else NoLlm. A missing key or a bad model id means NoLlm."""
+    mode = llm_mode()
+    if mode == "anthropic":
+        key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        if key:
+            return AnthropicLlm(api_key=key, model=llm_model())
+    elif mode == "gemini":
+        key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if key:
+            try:
+                return GeminiLlm(api_key=key, model=gemini_model(), thinking=gemini_thinking())
+            except ValueError:
+                log.warning("EM_GEMINI_MODEL is not a valid model id: LLM off")
     return NoLlm()
 
 

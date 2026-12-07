@@ -33,7 +33,7 @@ class _Invalid(Exception):
 
 
 def enabled() -> bool:
-    """True when an LLM is configured (EM_LLM=anthropic with a key, or a test client)."""
+    """True when an LLM is configured (EM_LLM=anthropic or gemini with a key, or a test client)."""
     return get_llm_client().enabled
 
 
