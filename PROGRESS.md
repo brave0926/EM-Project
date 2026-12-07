@@ -33,17 +33,9 @@ Not yet measured: concurrent load and a deployed server over a real network (N7)
 
 ## Done
 
-### W1-W3 (plan, prototype, research)
-- Project context and latency contracts: `cc14d75`, tag `v0.2-research-plan`
-- Repo skeleton and requirements: `137ea3c`
-- Multilingual HTML prototype with mock data: `9340644`, tag `v0.3-ui-prototype`
-- Benchmark: fake LLM and mock tools `2c2c08f`; ReAct and Plan-Execute agents `8b222e8` (in `eval/`)
-
-### W4 (architecture)
-- Domain models and RT-104 freshness rule: `df7ef8e`
-- Data provider layer with MockProvider: `bc16d03`
-- Layered backend (controllers/services/clients/schemas/models/core): `c389c0b`; endpoint map + health service `ecfc480`
-- uv project files `642b67c`; data access rule and build order doc `567cbf0`
+### W1-W4 (plan, prototype, research, architecture)
+- Contracts `cc14d75` (tag `v0.2-research-plan`); skeleton `137ea3c`; multilingual prototype `9340644` (tag `v0.3-ui-prototype`); benchmark fake LLM/mock tools `2c2c08f`, ReAct + Plan-Execute agents `8b222e8` (`eval/`)
+- Domain models + RT-104 `df7ef8e`; MockProvider `bc16d03`; layered backend `c389c0b`, endpoint map + health `ecfc480`; uv files `642b67c`; data access rule doc `567cbf0`
 
 ### W5 (core system)
 - mcp SDK `79e5c2c`; em-mcp-server with ER, pharmacy, OTC tools `44e9d14`
