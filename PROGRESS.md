@@ -7,8 +7,8 @@ If this file and the repo disagree, the repo wins. No keys, tokens, personal dat
 
 - Date: 2026-12-07 (W9). Deadline: 2026-12-16.
 - Branch: `main`
-- Last commit: `fix(llm): show HTTP status and Google's error message ...` (this progress update included)
-- Origin: `origin/main` = `736d72c` (N5b pushed); local is ahead by `06bc6f8`, `f279551` and the Gemini error-message fix. Not pushed
+- Last commit: `7f2febc fix(llm): show HTTP status and Google's error message (redacted) for failed Gemini calls` (then this progress fix)
+- Origin: `origin/main` = `f279551` (N5b and the serviceKey log fix pushed); local is ahead by `7f2febc` and this progress fix. Not pushed
 - Tags (all pushed): v0.2, v0.3, v0.4-arch-study, v0.5-framework-agent, v0.6-mcp-integrated, midterm-demo-v0.6, v0.7-multi-agent, v0.9-realtime-sse, v1.0-reliable-agent
 - Tests: 1403 passed (`uv run pytest -q`, 2026-12-07)
 - Working tree: clean after the progress commit (local-only files are gitignored: `.env`, `em_fallback.db`, `.idea/`, `graphify-out/`, `pixel-agent-desk/`, `.mcp.json`)
@@ -143,7 +143,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 
 Newest first. One line per session; lines beyond the last 10 go to `docs/progress_archive.md`.
 
-- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); httpx/httpcore loggers at WARNING so the data.go.kr serviceKey never hits the logs; Gemini HTTP errors now show status + Google's message (redacted) in the log and llm_smoke; 1403 tests pass. N5b pushed (`736d72c`); later commits not pushed.
+- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); httpx/httpcore loggers at WARNING so the data.go.kr serviceKey never hits the logs; Gemini HTTP errors now show status + Google's message (redacted) in the log and llm_smoke; 1403 tests pass. Pushed up to `f279551`; `7f2febc` not pushed.
 - 2026-11-25: one-page architecture explainer and presentation (claude.ai artifacts, not in repo). Small talk replies instead of AMBER triage (`chat_check`) `699046c`; non-medical text answered by the LLM (or "is someone hurt?" when off), triage only with a health word; 1323 tests pass. Pushed (`0d265f6`); public URL checked: "what's up" / "what's the weather" -> chat + done, "my leg hurts" -> full triage.
 - 2026-11-19: health check: fixed an accidental uncommitted docstring typo in `fallback_service.py` that broke imports (file back to HEAD); 1218 tests pass; public /health 200 (15 s cold start); local tool folders gitignored `cb18f3d`. Next: N8.
 - 2026-11-16: public URL https://em-project-b4c3.onrender.com/ checked: /health 200, SSE stream event by event with lat/lon (source request, 1.2 s). QR code `docs/img/qr-em-project.png` (`5b77429`, not scan-tested). Final UI `053a31e`: no prototype wording, results/notices shown only when needed, trace + RT timings presenter-only (/?demo=1); screenshots EN/KO/demo in headless Chrome; 1218 tests pass.
