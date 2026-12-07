@@ -129,7 +129,9 @@ only the method, URL (no key) and status of a Gemini call.
 python scripts/llm_smoke.py                  # 1 extraction + 1 rewrite (EN), latency and outcome; exit 2 without a key
 python scripts/llm_smoke.py --all-langs      # the same in EN, RU, ZH, KO
 EM_LLM=anthropic scripts/run_dev.sh          # then, in another shell:
-python scripts/llm_smoke.py --chips http://127.0.0.1:8000   # the 16 demo chips: severity, done.llm, notices
+python scripts/llm_smoke.py --chips http://127.0.0.1:8000   # the 20 demo chips: severity, done.llm, notices
+python scripts/llm_smoke.py --gemini         # the 20 demo chips straight to Gemini (no server): assist, extract,
+                                             # chat, select, rewrite per chip with latency and outcome; exit 2 without GEMINI_API_KEY
 ```
 
 Only the fixed demo texts are sent. Tests (`tests/test_llm.py`, `tests/test_gemini.py` with

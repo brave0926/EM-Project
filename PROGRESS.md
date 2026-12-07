@@ -5,15 +5,15 @@ If this file and the repo disagree, the repo wins. No keys, tokens, personal dat
 
 ## Snapshot
 
-- Date: 2026-11-25 (W8). Deadline: 2026-12-16.
+- Date: 2026-12-07 (W9). Deadline: 2026-12-16.
 - Branch: `main`
-- Last commit: `0d265f6 feat(graph): answer non-medical messages, triage only with a health word` (then this progress update)
-- Origin: `origin/main` = `0d265f6`; local is ahead only by this progress update
+- Last commit: `e0e2342 feat(graph): LLM triage assist may raise severity or fill OTHER, never lower` (then the smoke/progress commit)
+- Origin: `origin/main` = `0d265f6`; local is ahead by `f18413a` (progress), `3b4a7ad`, `e0e2342` and the N5b smoke/progress commit. Not pushed
 - Tags (all pushed): v0.2, v0.3, v0.4-arch-study, v0.5-framework-agent, v0.6-mcp-integrated, midterm-demo-v0.6, v0.7-multi-agent, v0.9-realtime-sse, v1.0-reliable-agent
-- Tests: 1323 passed (`uv run pytest -q`, 2026-11-25)
+- Tests: 1383 passed (`uv run pytest -q`, 2026-12-07)
 - Working tree: clean after the progress commit (local-only files are gitignored: `.env`, `em_fallback.db`, `.idea/`, `graphify-out/`, `pixel-agent-desk/`, `.mcp.json`)
 - Provider default: `EM_PROVIDER=mock` (`mcp_server/providers.py`); `live` reads data.go.kr (Chungju)
-- LLM: off by default; `EM_LLM=anthropic` + `ANTHROPIC_API_KEY` (`docs/llm.md`). No key in `.env` yet: real API run unverified
+- LLM: off by default; `EM_LLM=anthropic` + `ANTHROPIC_API_KEY`, or `EM_LLM=gemini` + `GEMINI_API_KEY` (`docs/llm.md`). Real API runs (both providers) unverified
 
 ## Contracts (RT-101..105)
 
@@ -76,8 +76,12 @@ Not yet measured: concurrent load and a deployed server over a real network (N7)
 - Small talk: `chat_check` node before triage; whole message = greeting / how are you / thanks / who are you / bye (EN/RU/ZH/KO, rules) -> assistant reply, no triage; SSE `chat` event then `done`; `/api/triage` `chat` field (severity/category/location null); frontend chat panel. "help" alone and any leftover word still triage. 66 tests (`tests/test_chat.py`); 1284 pass `699046c`
 - Non-medical messages: `chat_service.needs_triage` (classifier keyword or any health/distress/body word, EN/RU/ZH/KO) -> triage; else LLM `chat` job (medical or not + reply, validated, 119 line added; failure -> triage + LLM_FALLBACK) or, LLM off, UNCLEAR reply "is someone hurt?" with no ERs. All N6 first-aid scenarios and the safety UNCLEAR phrases still triage. 1323 tests pass; local server + headless Chrome: "what's up" / "what's the weather" show only the reply, "my leg hurts" the full triage. Real LLM chat unverified (no key)
 
+- N5b Gemini adapter `3b4a7ad`: `GeminiLlm` over plain HTTPS (httpx, no SDK), `EM_LLM=gemini`, `GEMINI_API_KEY`, `EM_GEMINI_MODEL` (default `gemini-3.6-flash`), `EM_GEMINI_THINKING` (default `minimal`, `off` = none); all jobs, same validation/budget/LLM_FALLBACK/chaos `llm`; key only in the `x-goog-api-key` header; wired in .env.example, run_dev.sh, compose; 23 tests (`tests/test_gemini.py`, MockTransport: valid, invalid JSON, timeout, wrong id, key missing, HTTP errors, no coordinates/key in body)
+- N5b triage assist `e0e2342`: job `triage_assist` -> strict `{category, severity, danger_signs, language}`, run with `extract` in one budget after the rules `triage` event; `classifier_service.merge_assist` (never lowers; alone up to AMBER; RED only with danger_signs; OTHER -> model category); second `triage` event `refined: true`; `done.llm.assist_ms`, /metrics `llm.assist_ms`; 37 tests (`tests/test_triage_assist.py`); 1383 pass. `scripts/llm_smoke.py --gemini` (20 chips, every job; checked offline with a mock transport and exit 2 without key). **Real Gemini run unverified** (not run, by instruction)
+
 ## In progress / uncommitted
 
+- Open from N5b: real Gemini run when asked: `python scripts/llm_smoke.py --gemini` (needs `GEMINI_API_KEY` in `.env`); record latency/outcome per job here. Check `thinkingLevel: minimal` and `responseJsonSchema` are accepted by the model.
 - Open from N5: one real run once `ANTHROPIC_API_KEY` is in `.env`: `python scripts/llm_smoke.py --all-langs`, then `EM_LLM=anthropic scripts/run_dev.sh` + `python scripts/llm_smoke.py --chips http://127.0.0.1:8000`; record latency/outcome per job here.
 - N7 on Render: image now has a default CMD `scripts/start_container.sh` (MCP on 127.0.0.1:8001, API on 0.0.0.0:$PORT); fixes "Application exited early" (no CMD -> python3 exited). Verified locally: `docker run -e PORT=10000` -> /health 200, /facilities/er 200 via MCP. Public Render URL unverified.
 
@@ -117,7 +121,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 - First aid decisions to confirm with the user: high-risk severities (AMBER head_injury, eye_injury, fracture, bite (snake RED), allergy (airway swelling RED); RED choking, electric_shock, drowning, heavy_bleeding); the allergy entry mentions the person's own auto-injector (no drug name); an escalation line does not raise a GREEN severity.
 
 - Tags not yet created: `v0.8-distributed` (Docker split could qualify), `v1.1-observable` (/metrics + chaos could qualify), `v1.2-online-service` (N7), `v1.3-final-release` (N10). Ask before tagging or pushing tags.
-- LLM: Anthropic client built and tested with a fake; never called with a real key yet. Severity stays keyword rules.
+- LLM: Anthropic and Gemini clients built and tested with fakes; never called with a real key yet. Severity starts from keyword rules; the triage assist may only raise it (N5b).
 - Classifier is keyword rules: phrases outside the tables fall to OTHER (AMBER) or to the minor GREEN path of burn/cut/fever; N9 measures coverage on a larger scenario set.
 - Metrics are in memory only (lost on restart); a stream abandoned before `done` is not recorded.
 - No LangGraph checkpointer yet; SQLite is used only for the fallback cache (`clients/fallback_store.py`).
@@ -127,7 +131,9 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 - Decision: RT-103 is measured from the moment of failure (after the RT-102 timeout fires), not from request start.
 - Decision: chaos is injected around the MCP client (works for mock and live); state in `clients/chaos.py`; OTC never targeted (no breaker). With chaos on under mock, totals stay ~0.5-1 s because the untargeted OTC call keeps the mock delay.
 - Demo chaos must stay off in any public deployment (N7): never set `EM_DEMO_CHAOS=1` there.
-- Decision: severity stays rule-based; an LLM may only rewrite text, extract context, pick first-aid ids, or answer a message that has no health word.
+- Decision (user, N5b 2026-12-07): the LLM triage assist may refine the rules: final severity = more severe of rules and model, model alone at most AMBER, RED only from rules or model RED + danger_signs; never lowers; model category only when rules say OTHER. Otherwise an LLM may only rewrite text, extract context, pick first-aid ids, or answer a message that has no health word.
+- Decision: Gemini via plain HTTPS (httpx already a dependency), no Google SDK. Default `gemini-3.6-flash` with thinkingLevel `minimal` (Gemini API docs, 2026-12-07); `gemini-3.8-flash` needs `EM_GEMINI_THINKING=low`.
+- Rewrite job sends the template advice (public facility names, distances, phones) to the provider; never the request coordinates or the key.
 - Decision (user, 2026-11-25): a message with no injury/sickness found gets a reply, not a triage: LLM decides when on; when off, ask what happened (119 line, no ERs). Any health/distress/body word still triages (`chat_service.needs_triage`, errs towards triage).
 - Decision: mock is the default provider; mock data is always labelled MOCK, live data LIVE.
 
@@ -135,6 +141,7 @@ Deadline 2026-12-16. Order: N7, N8, N9, N10; N4 last and optional. (N5 real-key 
 
 Newest first. One line per session; lines beyond the last 10 go to `docs/progress_archive.md`.
 
+- 2026-12-07: N5b: Gemini adapter (`EM_LLM=gemini`, httpx, no SDK) `3b4a7ad`; triage assist job + merge policy, refined triage event `e0e2342`; `llm_smoke.py --gemini` (not run: real Gemini unverified); 1383 tests pass. Not pushed.
 - 2026-11-25: one-page architecture explainer and presentation (claude.ai artifacts, not in repo). Small talk replies instead of AMBER triage (`chat_check`) `699046c`; non-medical text answered by the LLM (or "is someone hurt?" when off), triage only with a health word; 1323 tests pass. Pushed (`0d265f6`); public URL checked: "what's up" / "what's the weather" -> chat + done, "my leg hurts" -> full triage.
 - 2026-11-19: health check: fixed an accidental uncommitted docstring typo in `fallback_service.py` that broke imports (file back to HEAD); 1218 tests pass; public /health 200 (15 s cold start); local tool folders gitignored `cb18f3d`. Next: N8.
 - 2026-11-16: public URL https://em-project-b4c3.onrender.com/ checked: /health 200, SSE stream event by event with lat/lon (source request, 1.2 s). QR code `docs/img/qr-em-project.png` (`5b77429`, not scan-tested). Final UI `053a31e`: no prototype wording, results/notices shown only when needed, trace + RT timings presenter-only (/?demo=1); screenshots EN/KO/demo in headless Chrome; 1218 tests pass.
@@ -144,5 +151,3 @@ Newest first. One line per session; lines beyond the last 10 go to `docs/progres
 - 2026-11-13: who is hurt (self/other/unknown) from the text (`patient_service`, EN/RU/ZH/KO rules); first-aid KB `self` texts for 26 helper-worded items, `critical_self` advice line, `patient` in SSE triage event; wording only, severity unchanged. 1218 tests pass (`tests/test_patient.py`, KB + graph tests). Self texts are unreviewed drafts.
 - 2026-11-13: frontend: time no longer expected in the message (hint, placeholder, chips without times in EN/RU/ZH/KO); live Korea-time clock; pharmacy list says "Open now (HH:MM Korea time)" or "Open at HH:MM (time from your message)". Checked in headless Chrome (EN/KO, no time and explicit 2 AM); 1043 tests pass.
 - 2026-11-13: Render deploy failed with "Application exited early": Dockerfile had no CMD. Added single-container start script + CMD; local docker run with $PORT serves /health and /facilities/er. Next: redeploy on Render and check the public URL (N7).
-- 2026-11-03: N6 first-aid agent done (`bfbd2bc`..`c687a5e`): curated KB (15 entries, 4 languages, verified sources), MCP tool, parallel worker, SSE/API card, LLM id selection, high-risk categories, generic entry, 30 scenarios x 6 modes; 1043 tests pass; not pushed. Next: N7 deployment.
-- 2026-11-03: fever + headache AMBER in all languages `ba2d092`; `minor` category + green sore-throat demo chip; 446 tests pass; pushed main. Next: N6 (or the N5 real-key run).
